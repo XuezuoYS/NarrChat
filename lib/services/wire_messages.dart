@@ -7,22 +7,29 @@
 /// - 请求体由 `RoundProvider` + `wire_adapters` 拼装，历史消息在这一侧进入消息序列；
 /// - 因此提示词换版（v2 ↔ v3）不需要改动本文件与报文层。
 ///
-/// assistant 侧形态是模型的**模仿对象**：历史里一旦出现某个区块，模型就会照抄，
-/// 所以形态必须与该模式的输出契约一致（见 [AssistantHistoryShape]）。
+/// assistant 侧形态是模型的**模仿对象**：历史里一旦出现某个区块，模型就会照抄。
+/// 因此各形态尽量与输出契约一致；唯一例外是默认模式（「每轮全量重写角色状态栏」
+/// 关闭）下的角色状态——它改用 `<characterState>` 参考块，避免模型把上一轮
+/// 全量成品当成输出范例（见 [buildHistoryMessages] 的 `characterStateAsReference`）。
 library;
 
 import '../models/round.dart';
 import 'ai_response_parser.dart';
 
 /// 历史轮次中 assistant 消息的**拼合形态**（模式唯一差异点，单一真源）。
+///
+/// 两种形态都受 [buildHistoryMessages] 的 `characterStateAsReference` 影响：
+/// - 默认模式（开关关）：角色状态改为 `<characterState>` 参考块（不是 `##` 区块）；
+/// - 全量模式（开关开）：角色状态按成品格式（`## 角色状态` + 围栏）出现。
 enum AssistantHistoryShape {
-  /// Chat：最新一轮为完整 6 区块「原生返回」，更早轮次只带剧情正文
-  /// （便于控制上下文篇幅）。
+  /// Chat：最新一轮为完整 6 区块「原生返回」（全量模式），更早轮次只带剧情正文
+  /// （便于控制上下文篇幅）。默认模式为 5 区块 + `<characterState>` 参考块。
   chat,
 
-  /// Agent Lv.1：最新一轮为 **4 区块**（剧情 / 推荐行动 / 当前时间 / 角色状态），
-  /// 更早轮次只带剧情正文；世界状态与历史（记忆总结）改由 `narrchat_read*`
-  /// 工具提供（历史里出现这两块会被模型照抄）。
+  /// Agent Lv.1：最新一轮为 **4 区块**（剧情 / 推荐行动 / 当前时间 / 角色状态；
+  /// 全量模式），更早轮次只带剧情正文；世界状态与历史（记忆总结）改由
+  /// `narrchat_read*` 工具提供（历史里出现这两块会被模型照抄）。
+  /// 默认模式为 3 区块 + `<characterState>` 参考块。
   agentBodyWithCharacter,
 }
 
@@ -40,10 +47,16 @@ enum AssistantHistoryShape {
 /// 其 `content` 变为「文本 + 图片数组」（OpenAI 兼容 vision 格式）；否则为纯文本。
 ///
 /// [shape] 决定 assistant 消息的拼合形态（见 [AssistantHistoryShape]）。
+///
+/// [characterStateAsReference] = true（默认模式）：最新一轮不再输出
+/// `## 角色状态` 成品格式，改为在消息末尾追加 `<characterState round="N">`
+/// 参考块（空状态带 `empty="true"`）。这是**输入**，不是输出格式；全量模式
+/// （开关开）传 false，保持成品格式。
 List<Map<String, dynamic>> buildHistoryMessages(
   List<Round> rounds, {
   List<Map<String, dynamic>> Function(Round round)? imagePartsFor,
   AssistantHistoryShape shape = AssistantHistoryShape.chat,
+  bool characterStateAsReference = false,
 }) {
   final result = <Map<String, dynamic>>[];
   for (var i = 0; i < rounds.length; i++) {
@@ -61,6 +74,7 @@ List<Map<String, dynamic>> buildHistoryMessages(
         r,
         isLatest: i == rounds.length - 1,
         shape: shape,
+        characterStateAsReference: characterStateAsReference,
       ),
     });
   }
@@ -71,12 +85,15 @@ List<Map<String, dynamic>> buildHistoryMessages(
 /// - [AssistantHistoryShape.agentBodyWithCharacter]：**最新一轮**给出 4 区块
 ///   （剧情 / 行动 / 时间 / 角色状态），更早轮次仅正文；
 /// - [AssistantHistoryShape.chat]：最新一轮完整 6 区块，更早轮次仅正文；
+/// - [characterStateAsReference] = true 时两种形态都去掉 `## 角色状态`，
+///   在末尾追加 `<characterState>` 参考块（默认模式；全量模式不传）。
 ///
 /// 整轮全空时保留「（无正文）」占位（避免发送空 assistant 消息）。
 String _assistantContent(
   Round r, {
   required bool isLatest,
   AssistantHistoryShape shape = AssistantHistoryShape.chat,
+  bool characterStateAsReference = false,
 }) {
   if (!isLatest) {
     return r.aiNarrative.isEmpty ? '（无正文）' : r.aiNarrative;
@@ -91,8 +108,16 @@ String _assistantContent(
   );
   if (parsed.isEmpty) return '（无正文）';
   return shape == AssistantHistoryShape.agentBodyWithCharacter
-      ? AiResponseParser.serializeAgentBodyWithCharacter(parsed)
-      : AiResponseParser.serialize(parsed);
+      ? AiResponseParser.serializeAgentBodyWithCharacter(
+          parsed,
+          characterStateAsReference: characterStateAsReference,
+          roundIndex: r.roundIndex,
+        )
+      : AiResponseParser.serialize(
+          parsed,
+          characterStateAsReference: characterStateAsReference,
+          roundIndex: r.roundIndex,
+        );
 }
 
 /// 组装单条用户消息的 `content`：无图片为纯文本字符串，有图片为

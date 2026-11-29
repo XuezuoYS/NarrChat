@@ -147,7 +147,7 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
         ? '`## 角色状态` 按全量重写处理：重要角色须保留，'
               '不重要的配角 / 路人角色可以省略（省略即删除）；'
         : '`## 角色状态` 只写本轮出场（或需要删除）的角色，'
-              '未出场角色不写，应用会保留其上一轮状态；';
+              '未出场角色无需写出，应用会保留其上一轮状态；';
     return '现在开始输出：直接给出 6 个二级标题区块'
         '（${PromptV3Sections.sectionChain(PromptV3Sections.sectionOrder)}），'
         '自 `## 剧情演绎` 开始；$characterLine'
@@ -201,7 +201,7 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
     final characterLine = full
         ? '`## 角色状态` 全量重写：重要角色须保留，'
               '不重要的配角 / 路人角色可以省略；'
-        : '`## 角色状态` 只写本轮出场（或需要删除）的角色，未出场角色不写；';
+        : '`## 角色状态` 只写本轮出场（或需要删除）的角色，未出场角色无需写出；';
     return '【正文回合】调研已结束，现按调研结果、本轮输入与本书设定 / 文笔参考'
         '撰写正文：先在思考通道确定大纲，仅输出 4 个二级标题'
         '（${PromptV3Sections.sectionChain(PromptV3Sections.agentBodySectionOrder)}）；'

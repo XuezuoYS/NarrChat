@@ -20,14 +20,25 @@
 ///
 /// 仅默认模式使用。「每轮全量重写角色状态栏」开启时由调用方直接落库模型
 /// 原文，不经过本服务。
+///
+/// 默认模式的历史消息会把上一轮的完整状态放进 `<characterState>` 参考块
+/// （[CharacterStateMerge.referenceTag]），避免模型把 `## 角色状态` 成品格式
+/// 当成输出范例整块照抄；全量模式仍用成品格式。
 library;
 
 /// 角色状态增量合并（纯函数，无 Flutter 依赖）。
 class CharacterStateMerge {
   CharacterStateMerge._();
 
-  /// 删除标记的**标准写法**（提示词里要求逐字照抄）。
+  /// 删除标记的**标准写法**（提示词要求模型直接写这一行，容错细节不写进提示词）。
   static const String deleteMarker = '<<< Delete. >>>';
+
+  /// 历史消息里角色状态**参考块**的标签名（「每轮全量重写角色状态栏」关闭时使用）。
+  ///
+  /// 默认模式的历史不再用 `## 角色状态` + 围栏的成品格式（那会被模型当成
+  /// 上一轮的输出范例整块照抄），而改用这个标签包裹应用合并后的完整状态；
+  /// 全量模式仍用成品格式。参考块只是**输入**，不参与正文解析与落库。
+  static const String referenceTag = 'characterState';
 
   /// 删除标记比较用：去掉全部空白后的标准形态。
   static const String _deleteMarkerKey = '<<<Delete.>>>';

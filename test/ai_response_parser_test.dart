@@ -365,4 +365,72 @@ void main() {
       expect(reparsed.recommendedAction, isEmpty);
     });
   });
+
+  group('角色状态参考块（默认模式的历史输入形态）', () {
+    const parsed = ParsedAiResponse(
+      aiNarrative: '正文。',
+      worldState: '晴天。',
+      currentTime: '第三天 午时',
+      characterState: '# 主角\n## 张三\n- 体力：100',
+      memorySummary: '- 第1轮｜日期：第三天 午时｜已入山门',
+      recommendedAction: '继续。',
+    );
+
+    test('Chat：去掉 `## 角色状态`，末尾追加 `<characterState round="2">`', () {
+      final raw = AiResponseParser.serialize(
+        parsed,
+        characterStateAsReference: true,
+        roundIndex: 2,
+      );
+      expect(raw, isNot(contains('## 角色状态')));
+      expect(raw, contains('## 世界状态\n晴天。'));
+      expect(raw, contains('## 记忆总结\n- 第1轮'));
+      expect(
+        raw,
+        endsWith(
+          '<characterState round="2">\n# 主角\n## 张三\n- 体力：100\n'
+          '</characterState>',
+        ),
+      );
+    });
+
+    test('Agent：3 区块 + 参考块，世界 / 记忆不出现', () {
+      final raw = AiResponseParser.serializeAgentBodyWithCharacter(
+        parsed,
+        characterStateAsReference: true,
+        roundIndex: 2,
+      );
+      expect(raw, isNot(contains('## 世界状态')));
+      expect(raw, isNot(contains('## 记忆总结')));
+      expect(raw, isNot(contains('## 角色状态')));
+      expect(
+        raw,
+        contains(
+          '<characterState round="2">\n# 主角\n## 张三\n- 体力：100\n'
+          '</characterState>',
+        ),
+      );
+    });
+
+    test('空角色状态：`empty="true"`（round 属性保留）', () {
+      final raw = AiResponseParser.serialize(
+        const ParsedAiResponse(aiNarrative: '正文。'),
+        characterStateAsReference: true,
+        roundIndex: 1,
+      );
+      expect(
+        raw,
+        contains('<characterState round="1" empty="true"></characterState>'),
+      );
+    });
+
+    test('参考块内不带围栏：围栏被剥离、内容原样落在标签内', () {
+      final raw = AiResponseParser.characterStateReferenceBlock(
+        '```markdown\n# 主角\n## 张三\n- 体力：100\n```',
+        roundIndex: 3,
+      );
+      expect(raw, startsWith('<characterState round="3">\n# 主角'));
+      expect(raw, isNot(contains('```')));
+    });
+  });
 }

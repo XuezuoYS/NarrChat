@@ -103,6 +103,14 @@ void main() {
     expect(system, contains('只写**本轮出场**的角色'));
     expect(system, contains('<<< Delete. >>>'));
     expect(system, isNot(contains('未登场（本轮未出现）')));
+    // 默认模式：历史里的完整状态改成 `<characterState>` 参考块（不再是成品格式）。
+    final historyAssistant = messages.firstWhere(
+      (m) => m['role'] == 'assistant',
+    );
+    final historyContent = '${historyAssistant['content']}';
+    expect(historyContent, contains('<characterState round="1">'));
+    expect(historyContent, contains('# 主角\n## 林远\n- 气血：80'));
+    expect(historyContent, isNot(contains('## 角色状态')));
     final user = '${messages.last['content']}';
     expect(user, contains('只写本轮出场（或需要删除）的角色'));
     expect(user, isNot(contains('按全量重写处理')));
@@ -141,6 +149,13 @@ void main() {
     expect(system, contains('未登场（本轮未出现）'));
     expect(system, contains('全量重写'));
     expect(system, isNot(contains(CharacterStateMerge.deleteMarker)));
+    // 全量模式：历史回归 `## 角色状态` 成品格式（不再用参考块）。
+    final historyAssistant = messages.firstWhere(
+      (m) => m['role'] == 'assistant',
+    );
+    final historyContent = '${historyAssistant['content']}';
+    expect(historyContent, contains('## 角色状态\n```markdown\n# 主角'));
+    expect(historyContent, isNot(contains('<characterState')));
     final user = '${messages.last['content']}';
     expect(user, contains('按全量重写处理'));
   });

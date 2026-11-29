@@ -8,6 +8,7 @@ import 'package:narrchat/models/agent_mode_level.dart';
 import 'package:narrchat/models/book.dart';
 import 'package:narrchat/models/role_category.dart';
 import 'package:narrchat/models/round_send_intent.dart';
+import 'package:narrchat/providers/prompt_settings_provider.dart';
 import 'package:narrchat/providers/round_provider.dart';
 import 'package:narrchat/services/ai_service.dart';
 
@@ -316,6 +317,54 @@ void main() {
       preview.subsequentFrames.map((f) => f.label).toList(),
       ['正文回合', '维护回合'],
     );
+  });
+
+  test('Agent Lv.1 历史角色状态：默认模式参考块，全量模式回归成品格式', () async {
+    final stack = await TestStack.create();
+    addTearDown(stack.dispose);
+    await stack.seedBook(uuid: 'b1', title: '测试书');
+    final seeded = await stack.seedRound(
+      'b1',
+      roundIndex: 1,
+      userInput: '第一章',
+      aiNarrative: '第一章正文',
+    );
+    await stack.repos.rounds.updateContent(
+      bookUuid: 'b1',
+      generationUuid: seeded.uuid,
+      fields: {'character_state': '# 主角\n## 林远\n- 气血：80'},
+    );
+
+    Future<Map<String, dynamic>> previewFor({required bool full}) async {
+      final provider = RoundProvider(
+        rounds: stack.repos.rounds,
+        books: stack.repos.books,
+        aiService: AiService(client: MockClient((_) async => sse(['']))),
+        aiSettingsProvider: ChatCompatibleSettings(),
+        promptSettings: PromptSettingsProvider(
+          initialFullCharacterStateRewrite: full,
+        ),
+        experimentalSettings: AgentModeSettings(level: AgentModeLevel.lv1),
+        retryDelay: Duration.zero,
+      );
+      await provider.loadRounds('b1');
+      final preview = await provider.previewRequestBody(
+        intent: RoundSendIntent.newRound(userInput: '第二章'),
+        book: book,
+      );
+      final messages =
+          (preview.firstFrame['messages'] as List).cast<Map<String, dynamic>>();
+      return messages.firstWhere((m) => m['role'] == 'assistant');
+    }
+
+    final deltaHistory = '${(await previewFor(full: false))['content']}';
+    expect(deltaHistory, contains('<characterState round="1">'));
+    expect(deltaHistory, contains('# 主角\n## 林远\n- 气血：80'));
+    expect(deltaHistory, isNot(contains('## 角色状态')));
+
+    final fullHistory = '${(await previewFor(full: true))['content']}';
+    expect(fullHistory, contains('## 角色状态\n```markdown\n# 主角'));
+    expect(fullHistory, isNot(contains('<characterState')));
   });
 
   test('Agent Lv.1 开 + Chat 协议：思考强度全程沿用用户设置（调研/正文/维护一致）', () async {

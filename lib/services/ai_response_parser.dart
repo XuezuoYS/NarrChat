@@ -1,3 +1,5 @@
+import 'character_state_merge.dart';
+
 /// AI 回复解析结果（对应 6 个二级标题区块）。
 class ParsedAiResponse {
   const ParsedAiResponse({
@@ -56,6 +58,8 @@ class ParsedAiResponse {
 ///
 /// 反解析（[serialize]）：与 [parse] 互逆，将 [ParsedAiResponse] 还原为
 /// 「原生返回」格式的 Markdown 文本（6 个 `##` 区块齐全）。
+/// `characterStateAsReference: true` 是**历史输入形态**（默认模式）：去掉
+/// `## 角色状态`、末尾追加 `<characterState>` 参考块，不属于 [parse] 的逆。
 class AiResponseParser {
   AiResponseParser._();
 
@@ -179,14 +183,32 @@ class AiResponseParser {
   /// 字段值原样写入（[parse] 的产物字段均已 trim），因此
   /// `parse(serialize(x))` 可还原出相同的 [ParsedAiResponse]（round-trip）。
   /// 角色状态按输出契约补回 ```markdown 围栏（见 [fenceCharacterState]）。
-  static String serialize(ParsedAiResponse parsed) => _serializeBlocks([
-        ('aiNarrative', parsed.aiNarrative),
-        ('recommendedAction', parsed.recommendedAction),
-        ('currentTime', parsed.currentTime),
-        ('worldState', parsed.worldState),
+  ///
+  /// [characterStateAsReference] = true 时改为**历史输入形态**（默认模式）：
+  /// 去掉 `## 角色状态` 区块，改为在消息末尾追加 `<characterState>` 参考块
+  /// （见 [characterStateReferenceBlock]）。该形态只用于发给模型的历史消息，
+  /// **不是** [parse] 的逆；全量模式（设置开）用默认形态 = 成品格式。
+  static String serialize(
+    ParsedAiResponse parsed, {
+    bool characterStateAsReference = false,
+    int roundIndex = 0,
+  }) {
+    final body = _serializeBlocks([
+      ('aiNarrative', parsed.aiNarrative),
+      ('recommendedAction', parsed.recommendedAction),
+      ('currentTime', parsed.currentTime),
+      ('worldState', parsed.worldState),
+      if (!characterStateAsReference)
         ('characterState', fenceCharacterState(parsed.characterState)),
-        ('memorySummary', parsed.memorySummary),
-      ]);
+      ('memorySummary', parsed.memorySummary),
+    ]);
+    if (!characterStateAsReference) return body;
+    return _appendCharacterReference(
+      body,
+      parsed.characterState,
+      roundIndex: roundIndex,
+    );
+  }
 
   /// Agent **Lv.1** 正文序列化：四个小节（`## 剧情演绎` → `## 推荐行动` →
   /// `## 当前时间` → `## 角色状态`）。
@@ -194,13 +216,58 @@ class AiResponseParser {
   /// 与 [serialize] 的差别：**不含 `## 世界状态` 与 `## 记忆总结`**——这两栏
   /// 由状态工具读写，历史里出现它们会让模型照抄。角色状态仍由正文携带，故保留；
   /// 角色状态同样按契约补回 ```markdown 围栏（见 [fenceCharacterState]）。
-  static String serializeAgentBodyWithCharacter(ParsedAiResponse parsed) =>
-      _serializeBlocks([
-        ('aiNarrative', parsed.aiNarrative),
-        ('recommendedAction', parsed.recommendedAction),
-        ('currentTime', parsed.currentTime),
+  ///
+  /// [characterStateAsReference] = true 时与 [serialize] 同一口径：去掉
+  /// `## 角色状态`，末尾追加 `<characterState>` 参考块（默认模式）。
+  static String serializeAgentBodyWithCharacter(
+    ParsedAiResponse parsed, {
+    bool characterStateAsReference = false,
+    int roundIndex = 0,
+  }) {
+    final body = _serializeBlocks([
+      ('aiNarrative', parsed.aiNarrative),
+      ('recommendedAction', parsed.recommendedAction),
+      ('currentTime', parsed.currentTime),
+      if (!characterStateAsReference)
         ('characterState', fenceCharacterState(parsed.characterState)),
-      ]);
+    ]);
+    if (!characterStateAsReference) return body;
+    return _appendCharacterReference(
+      body,
+      parsed.characterState,
+      roundIndex: roundIndex,
+    );
+  }
+
+  /// 历史消息里的角色状态**参考块**（「每轮全量重写角色状态栏」关闭时）。
+  ///
+  /// 形态：`<characterState round="N">…</characterState>`；空状态带
+  /// `empty="true"`（如 `<characterState round="1" empty="true"></characterState>`）。
+  /// 它是**输入**，不是输出格式：不带 `## 角色状态` 标题与围栏，也不参与
+  /// [parse] 的反解析——模型本轮仍按正文契约写 `## 角色状态` 增量。
+  static String characterStateReferenceBlock(
+    String characterState, {
+    int roundIndex = 0,
+  }) {
+    final tag = CharacterStateMerge.referenceTag;
+    final head = roundIndex > 0 ? '<$tag round="$roundIndex"' : '<$tag';
+    final text = stripOptionalFence(characterState).trim();
+    if (text.isEmpty) return '$head empty="true"></$tag>';
+    return '$head>\n$text\n</$tag>';
+  }
+
+  /// 把参考块追加到历史消息末尾（已有正文时空一行）。
+  static String _appendCharacterReference(
+    String body,
+    String characterState, {
+    required int roundIndex,
+  }) {
+    final block = characterStateReferenceBlock(
+      characterState,
+      roundIndex: roundIndex,
+    );
+    return body.isEmpty ? block : '$body\n\n$block';
+  }
 
   /// [serialize] / [serializeAgentBodyWithCharacter] 的共同实现：按给定字段
   /// 顺序输出 `## 标题` 区块（空字段仍输出空标题，保持形态稳定）。

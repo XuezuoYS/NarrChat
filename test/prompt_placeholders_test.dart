@@ -249,6 +249,28 @@ void main() {
     expect(delta, isNot(contains('未登场（本轮未出现）')));
     expect(full, contains('未登场（本轮未出现）'));
     expect(full, isNot(contains(CharacterStateMerge.deleteMarker)));
+    // 默认模式的历史参考块：提示词必须点名 `<characterState>`；
+    // 全量模式历史回归 `## 角色状态` 成品格式，不再提参考块。
+    expect(delta, contains('<${CharacterStateMerge.referenceTag}>'));
+    expect(delta, isNot(contains('历史消息里的 `## 角色状态`')));
+    expect(full, isNot(contains('<${CharacterStateMerge.referenceTag}>')));
+    // 容错点是应用侧实现细节，不写进给目标 AI 的提示词。
+    expect(delta, isNot(contains('大小写与符号全半角')));
+    expect(delta, isNot(contains('空格与换行不限')));
+  });
+
+  test('角色状态完整性要求：正向表述「无需写出 / 删除用标记」', () {
+    final text = PromptV3Sections.characterStateCompleteness;
+    expect(text, contains('未出场的角色无需在此写出'));
+    expect(text, contains('应用会保留其上一轮状态'));
+    expect(text, contains(CharacterStateMerge.deleteMarker));
+    expect(text, contains('应用会删除该角色'));
+    // 旧写法容易被模型读成「不能省略未出场角色来删除它」，不得再出现。
+    expect(text, isNot(contains('不能用省略表示删除')));
+    expect(text, isNot(contains('其它写法一律无效')));
+    // 容错点不给目标 AI 看。
+    expect(text, isNot(contains('大小写与符号全半角')));
+    expect(text, isNot(contains('空格与换行不限')));
   });
 
   test('记忆合并档位文案带上 2T 上限口径（5 / 10）', () {

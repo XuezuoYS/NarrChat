@@ -1222,7 +1222,10 @@ class RoundProvider extends ChangeNotifier {
           : null,
       // 拼合形态随档位（见 [AssistantHistoryShape]）：Agent Lv.1 最新一轮带
       // 4 区块（世界 / 记忆两区块由工具提供）、Chat 维持原样。
+      // 角色状态：全量重写关闭时改用 `<characterState>` 参考块（避免模型把上一轮
+      // 全量成品当成输出范例）；开启后回归成品格式。与提示词共用组装时的快照。
       shape: profile.historyShape,
+      characterStateAsReference: !fullCharacterStateRewrite,
     );
     final userText = promptInterface.user(promptRequest);
     final userContent = supportsVision

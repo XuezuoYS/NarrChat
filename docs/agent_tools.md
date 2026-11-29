@@ -201,6 +201,7 @@ memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」
    `test/state_coverage_test.dart`（缺口与判定范围）、`test/agent_round_test.dart`
    与 `test/agent_over_chat_test.dart`（provider 集成：两步请求体、两栏工具与
    统一入库）、`test/wire_messages_test.dart` / `test/ai_response_parser_test.dart`
-   （4 区块历史形态）、`test/raw_dialog_test.dart`（Agent 路径与 RAW 捕获），使用
+   （全量模式 4 区块 / 默认模式 3 区块 + `<characterState>` 参考块的历史形态）、
+   `test/raw_dialog_test.dart`（Agent 路径与 RAW 捕获），使用
    `test/helpers/fakes.dart` 公共替身；
 5. 更新本文档与 `docs/agent_mode.md`。
