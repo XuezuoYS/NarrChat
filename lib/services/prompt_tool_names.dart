@@ -14,18 +14,16 @@ import 'agent/agent_mode_profile.dart';
 import 'agent/state/state_tools.dart';
 import 'agent/web_tool_names.dart';
 
-/// 本轮注册工具的名字（顺序与 `listPromptTools` 完全一致：状态工具在前、
-/// 联网工具在后）。
+/// 本轮注册工具的名字（顺序与 `listPromptTools` 完全一致：**全部读取器在前、
+/// 编辑器在后**，联网工具最后）。
 List<String> promptToolNames({
   required AgentModeLevel level,
   required bool useSearch,
 }) {
   final sections = AgentModeProfile.of(level).toolSections;
   return [
-    for (final section in sections) ...[
-      agentReadToolName(section),
-      agentEditToolName(section),
-    ],
+    for (final section in sections) agentReadToolName(section),
+    for (final section in sections) agentEditToolName(section),
     if (useSearch) ...[kWebSearchToolName, kWebFetchPageToolName],
   ];
 }

@@ -4,8 +4,8 @@
 /// 编辑器（实现见 `state_tools.dart`）。命名遵循「`narrchat_` 前缀 + 小驼峰」
 /// 规范（见 `docs/agent_tools.md`）。
 ///
-/// 当前唯一 Agent 档位（Lv.1）只注册历史一读一写；世界 / 角色两对是**保留
-/// 框架**（完整 Agent Lv.2 已移除，暂无档位注册它们）。
+/// 当前唯一 Agent 档位（Lv.1）注册**世界状态 + 历史**两对（四个工具）；
+/// 角色状态由正文携带，两只是**保留框架**（等该栏目真正启用时才注册）。
 library;
 
 /// 世界状态读取（只返回 `<worldState>` 块）。
@@ -40,7 +40,7 @@ const List<String> kEditStateToolNames = [
   kEditHistoryToolName,
 ];
 
-/// 六个状态工具（读取器在前；当前档位只注册历史一读一写，其余为保留框架）。
+/// 六个状态工具（读取器在前；当前档位注册世界 / 历史四件，角色两件为保留框架）。
 const List<String> kStateToolNames = [
   ...kReadStateToolNames,
   ...kEditStateToolNames,

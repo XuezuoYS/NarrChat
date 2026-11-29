@@ -1204,7 +1204,7 @@ class RoundProvider extends ChangeNotifier {
           ? (r) => _imagePartsFor(r, imageDataUrls)
           : null,
       // 拼合形态随档位（见 [AssistantHistoryShape]）：Agent Lv.1 最新一轮带
-      // 5 区块（历史区块由工具提供）、Chat 维持原样；完整 Agent 的
+      // 4 区块（世界 / 记忆两区块由工具提供）、Chat 维持原样；完整 Agent 的
       // agentStoryOnly 形态随 Lv.2 移除，保留为后续档位的框架。
       shape: profile.historyShape,
     );
@@ -1248,8 +1248,8 @@ class RoundProvider extends ChangeNotifier {
               ? configuredSubagentEffort
               : subagent.model.effectiveReasoningEffort);
 
-    // AGENT 模式：两步执行器（Lv.1 = 第一步调研 → 正文；第二步单独维护记忆总结）
-    // + 自定义状态/搜索工具。完整 Agent（Lv.2）已移除。
+    // AGENT 模式：两步执行器（Lv.1 = 第一步调研 → 正文；第二步单独维护
+    // 世界状态与记忆总结）+ 自定义状态/搜索工具。完整 Agent（Lv.2）已移除。
     // 线路（responses / chat）只影响请求体形态，执行器结构完全一致：
     // - responses 线路：instructions + input items + 顶层工具 schema；
     // - chat 线路：system 消息 + role 消息 + 嵌套 function schema，
@@ -2347,26 +2347,33 @@ class RoundProvider extends ChangeNotifier {
           if (r.roundIndex < roundIndex) r,
       ];
 
-  /// 本轮落库快照（档位差异的唯一处理点）：
-  /// - **当前档位（Lv.1）**：世界状态 / 角色状态 / 当前时间由**正文文本**携带
-  ///   （属正文契约），历史（记忆总结）由工具维护 → 从正文解析补齐前三项、记忆
-  ///   取工作副本；正文解析不到时该项为空（与 Chat 的缺失语义一致，不做兜底猜测）。
-  /// - 若某个档位把世界 / 角色托管给工具（完整 Agent Lv.2 已移除，当前无此类
-  ///   档位；该分支保留为框架），则三栏全部来自工作副本。
+  /// 本轮落库快照（档位差异的唯一处理点，**逐栏判定**）：
+  /// - 栏目在 [AgentModeProfile.toolSections] 里 → 取工作副本（工具维护的事实）；
+  /// - 不在 → 从正文解析（与 Chat 同源）。
+  ///
+  /// 当前档位（Lv.1）：世界状态 / 记忆总结由工具维护，角色状态与当前时间由
+  /// 正文携带。**不能按「有没有栏目被工具托管」整份取舍**——否则角色状态会取到
+  /// 工作副本里那份上一轮的旧值（工作副本只在编辑时改变它）。
+  /// 正文解析不到时该项为空（与 Chat 的缺失语义一致，不做兜底猜测）。
   static RoundSnapshot _mergedSnapshot(
     AgentModeProfile profile,
     AgentStateWorkingCopy workingCopy,
     String story,
   ) {
     final copySnapshot = workingCopy.mergedSnapshot();
-    if (profile.toolSections.contains(AgentStateSection.worldState)) {
-      return copySnapshot;
-    }
     final parsed = AiResponseParser.parse(story);
+    bool byTool(AgentStateSection section) =>
+        profile.toolSections.contains(section);
     return RoundSnapshot(
-      worldState: parsed.worldState,
-      characterState: parsed.characterState,
-      memorySummary: copySnapshot.memorySummary,
+      worldState: byTool(AgentStateSection.worldState)
+          ? copySnapshot.worldState
+          : parsed.worldState,
+      characterState: byTool(AgentStateSection.characterState)
+          ? copySnapshot.characterState
+          : parsed.characterState,
+      memorySummary: byTool(AgentStateSection.memorySummary)
+          ? copySnapshot.memorySummary
+          : parsed.memorySummary,
       currentTime: parsed.currentTime.isNotEmpty
           ? parsed.currentTime
           : copySnapshot.currentTime,
@@ -3232,7 +3239,8 @@ class _RoundRequest {
   /// 是否 AGENT 模式（实验性档位 Lv.1；Lv.2 已移除；与协议正交）。
   final bool agent;
 
-  /// Agent 档位（[agent] 为 true 时有效）：当前只有 Lv.1（5 区块正文 + 历史工具）。
+  /// Agent 档位（[agent] 为 true 时有效）：当前只有 Lv.1
+  /// （4 区块正文 + 世界状态 / 历史工具）。
   final AgentModeLevel agentLevel;
 
   /// 是否 Response API 线路（/responses；协议只决定请求体形态）。

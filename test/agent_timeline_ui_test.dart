@@ -88,11 +88,17 @@ Future<void> _pumpUntil(
 // Lv.1 帧脚本辅助
 // ---------------------------------------------------------------------------
 
-/// 调研回合：只读一次历史（读完即结束调研，无联网时整轮恰好 3 个回合）。
+/// 调研回合：世界状态 + 记忆总结各读一次（同一回合两个读取器；读完即结束调研，
+/// 无联网时整轮恰好 3 个回合）。
 _ScriptedFrame _prepareReadFrame({String id = 'fc_read'}) => _ScriptedFrame(
   result: AiCallResult(
     content: '',
     toolCalls: [
+      AiToolCall(
+        id: '${id}_world',
+        name: 'narrchat_readWorldState',
+        arguments: const {},
+      ),
       AiToolCall(id: id, name: 'narrchat_readHistory', arguments: const {}),
     ],
     promptTokens: 1,
@@ -101,9 +107,11 @@ _ScriptedFrame _prepareReadFrame({String id = 'fc_read'}) => _ScriptedFrame(
   ),
 );
 
-/// 维护回合：`op=append` 追加恰好一条本轮条目（正文之后单独请求）。
+/// 维护回合：`op=append` 更新世界状态一行 + 追加恰好一条本轮记忆条目
+///（正文之后单独请求，两个编辑同一次响应发出）。
 _ScriptedFrame _maintenanceAppendFrame({
   required String entry,
+  String worldLine = '- 地点：青云宗',
   String id = 'fc_maintenance',
   Completer<void>? startGate,
   Completer<void>? endGate,
@@ -111,6 +119,15 @@ _ScriptedFrame _maintenanceAppendFrame({
   result: AiCallResult(
     content: '',
     toolCalls: [
+      AiToolCall(
+        id: '${id}_world',
+        name: 'narrchat_editWorldState',
+        arguments: {
+          'edits': [
+            {'op': 'append', 'newLine': worldLine},
+          ],
+        },
+      ),
       AiToolCall(
         id: id,
         name: 'narrchat_editHistory',
@@ -158,9 +175,9 @@ _ScriptedFrame _storyFrame(
 
 /// AGENT Lv.1 模式 UI：聊天页「AGENT」徽标与状态工具时间线框。
 ///
-/// 回合语义：调研（读史 / 联网）→ 正文（唯一上屏）→ 维护（正文后单独请求）。
-/// 工具块在「调用间隙」可见，因此用例用多回合脚本 + 门控在回合间断言：
-/// 调研工具块在正文上方，维护工具块在正文下方。
+/// 回合语义：调研（读世界 + 读记忆 / 联网）→ 正文（唯一上屏）→ 维护
+///（正文后单独请求，两栏同一次响应）。工具块在「调用间隙」可见，因此用例用
+/// 多回合脚本 + 门控在回合间断言：调研工具块在正文上方，维护工具块在正文下方。
 void main() {
   const book = Book(uuid: kHarnessBookUuid, title: '测试书');
 
@@ -168,8 +185,7 @@ void main() {
     final storyStartGate = Completer<void>();
     final storyEndGate = Completer<void>();
     const story = '## 剧情演绎\n主角踏门而入。\n\n## 推荐行动\n叩见掌门。\n\n'
-        '## 当前时间\n第二天 午时\n\n## 世界状态\n- 地点：青云宗\n\n'
-        '## 角色状态\n# 主角\n## 林远\n- 气血：70';
+        '## 当前时间\n第二天 午时\n\n## 角色状态\n# 主角\n## 林远\n- 气血：70';
     final ai = _ScriptedStreamResponsesService([
       _prepareReadFrame(),
       _storyFrame(story, startGate: storyStartGate, endGate: storyEndGate),
@@ -191,23 +207,24 @@ void main() {
     final future = provider.sendRound(userInput: '测试', book: book);
     await _pumpUntil(tester, () => ai.calls == 2);
 
-    // 调研回合读史；正文回合已发出请求但尚未流出正文。维护还没开始。
+    // 调研回合读世界 + 读记忆；正文回合已发出请求但尚未流出正文。维护还没开始。
+    expect(find.textContaining('Tool · narrchat_readWorldState'), findsOneWidget);
     expect(find.textContaining('Tool · narrchat_readHistory'), findsOneWidget);
     expect(find.textContaining('Tool · narrchat_editHistory'), findsNothing);
     expect(provider.streamingContent, isEmpty);
     expect(provider.contentBoundaryIndex, -1);
 
-    // 放行正文回合：正文起点边界落在读史工具块之后（块下标 0 → 边界 1）。
+    // 放行正文回合：正文起点边界落在两个读取工具块之后（块 0/1 → 边界 2）。
     storyStartGate.complete();
     await _pumpUntil(tester, () => provider.streamingContent.isNotEmpty);
     expect(provider.streamingContent, contains('主角踏门而入'));
-    expect(provider.contentBoundaryIndex, 1);
+    expect(provider.contentBoundaryIndex, 2);
 
     storyEndGate.complete();
     await future;
     await waitSendDone(tester, provider);
 
-    // 正文按正文回合落库；记忆条目由第二步维护追加。
+    // 正文按正文回合落库；世界 / 记忆由第二步维护的同一响应落地。
     final round = provider.rounds.firstWhere((r) => r.roundIndex == 1);
     expect(round.aiNarrative, contains('主角踏门而入'));
     expect(round.memorySummary, contains('第1轮'));
@@ -224,7 +241,7 @@ void main() {
     const opener =
         "I'll search for information about the two characters before writing the story.";
     const story = '## 剧情演绎\n真正的正文\n\n## 推荐行动\nx\n\n'
-        '## 当前时间\n第一天 深夜\n\n## 世界状态\n- 地点：灯会';
+        '## 当前时间\n第一天 深夜';
     final ai = _ScriptedStreamResponsesService([
       // 调研回合 1：说明性开场白（无标题）+ 联网搜索（搜索不是读取器，调研继续）。
       _ScriptedFrame(
@@ -253,7 +270,10 @@ void main() {
       // 调研回合 2：读史结束调研 → 正文回合标题正文 → 维护回合补记忆。
       _prepareReadFrame(id: 'fc_read'),
       _storyFrame(story, endGate: storyEndGate),
-      _maintenanceAppendFrame(entry: '- 第1轮｜日期：第一天 深夜｜观察到两人走入小巷'),
+      _maintenanceAppendFrame(
+        entry: '- 第1轮｜日期：第一天 深夜｜观察到两人走入小巷',
+        worldLine: '- 地点：灯会',
+      ),
     ]);
     final provider = await pumpChatScreen(
       tester,
@@ -396,7 +416,6 @@ void main() {
     final story = '## 剧情演绎\n$marker\n\n$narrative\n\n'
         '## 推荐行动\n继续调查。\n\n'
         '## 当前时间\n第三天 清晨\n\n'
-        '## 世界状态\n- 地点：青云宗\n\n'
         '## 角色状态\n# 主角\n## 林远\n- 气血：70';
     final maintenanceGate = Completer<void>();
     final ai = _ScriptedStreamResponsesService([
@@ -460,8 +479,8 @@ void main() {
   });
 
   testWidgets('轮次常驻黄框：结束后警告仍挂在正文轮上，没有关闭入口', (tester) async {
-    // Lv.1 两步流程：准备读史 → 正文 → 4 次维护空手（维护步帧数上限）
-    // → 记忆总结缺项转常驻警告。世界 / 角色不由工具维护，不会出现它们的警告。
+    // Lv.1 两步流程：准备读两栏 → 正文 → 4 次维护空手（维护步帧数上限）
+    // → 世界 / 记忆两栏缺项转常驻警告。角色由正文携带，不出现它的警告。
     const story = '## 剧情演绎\n正文初稿\n\n## 推荐行动\n行动';
     final ai = _ScriptedStreamResponsesService([
       _prepareReadFrame(),
@@ -484,10 +503,14 @@ void main() {
     expect(ai.calls, 6, reason: '1 调研 + 1 正文 + 4 维护');
 
     final idx = provider.rounds.last.roundIndex;
-    expect(provider.roundWarningsFor(idx), ['记忆总结本轮未更新']);
+    // 缺口顺序 = 档位栏目顺序（世界 → 记忆）。
+    expect(provider.roundWarningsFor(idx), [
+      '世界状态本轮未更新',
+      '记忆总结本轮未更新',
+    ]);
     // 生成已结束（顶部流式提示框随之消失），警告改挂在正文轮上。
     expect(find.textContaining('记忆总结本轮未更新'), findsOneWidget);
-    expect(find.textContaining('世界状态本轮未更新'), findsNothing);
+    expect(find.textContaining('世界状态本轮未更新'), findsOneWidget);
     expect(find.textContaining('角色状态本轮未更新'), findsNothing);
     expect(provider.roundWarningsFor(idx), isNot(contains('当前时间')));
 

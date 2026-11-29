@@ -4415,8 +4415,8 @@ class _ChatModeDropdown extends StatelessWidget {
   static String _agentScopeNote(AgentModeLevel level) => switch (level) {
         AgentModeLevel.off => '',
         AgentModeLevel.lv1 =>
-          '仅启用历史（记忆总结）工具 + 联网；正文输出 5 个区块（排除记忆总结），'
-              '历史由工具读写',
+          '启用世界状态 / 历史（记忆总结）工具 + 联网；正文输出 4 个区块'
+              '（排除世界状态与记忆总结），两栏由工具读写',
       };
 }
 

@@ -18,8 +18,8 @@ import 'wire_adapters.dart';
 /// 维护步（含其修复回合）的最大回合数：1 主回合 + 3 修复回合。
 const int kAgentMaxStateFrames = 4;
 
-/// **第一步·调研**的最大回合数：读史 → 联网搜索 / 打开页（可多步），
-/// 联网一次典型消耗 3 个回合（读史 + 搜索 + 打开页），再留空间给搜索上的重试。
+/// **第一步·调研**的最大回合数：读世界 + 读记忆 → 联网搜索 / 打开页（可多步），
+/// 联网一次典型消耗 3 个回合（读取 + 搜索 + 打开页），再留空间给搜索上的重试。
 const int kAgentMaxPrepFrames = 6;
 
 /// 第一步·正文的最大回合数（联网搜索会消耗多回合：开场白 → 搜索 → 打开页 → 正文）。
@@ -44,23 +44,24 @@ typedef AgentFrameCall = Future<AiCallResult> Function(
 ///
 /// 一轮 = 两步，步下面是**回合**（一次请求—响应，执行器内部旧称「帧」）：
 /// - 第一步：调研（[prepare]）→ 正文（[story]）；
-/// - 第二步：状态维护（[state]，正文完成后单独发新请求）。
+/// - 第二步：状态维护（[state]，正文完成后单独发新请求，同时维护世界状态与
+///   记忆总结）。
 enum AgentStage {
-  /// **第一步·调研**：读历史（`narrchat_readHistory` 一次）+
-  /// 按需联网搜索 / 打开页（可多步）。**不写记忆、不写正文**；
+  /// **第一步·调研**：世界状态 / 历史各读取一次（同一回合两个读取器）+
+  /// 按需联网搜索 / 打开页（可多步）。**不写状态、不写正文**；
   /// 本阶段文本一律不采纳。
   ///
   /// 退出条件：本回合没有工具调用（调研结束）；或本回合工具**只有读取器**
-  /// （读完历史、没有联网意图 → 立刻进入正文；或本回合工具全是编辑器
+  /// （读完两栏、没有联网意图 → 立刻进入正文；或本回合工具全是编辑器
   /// （模型跳步抢写状态，编辑会被拒绝，正文照样继续））。
   prepare,
 
   /// **第一步·正文**：产出本轮正文（唯一的正文采纳与上屏阶段）。
-  /// 状态编辑在第一步一律被拒绝，记忆维护留到第二步。
+  /// 状态编辑在第一步一律被拒绝，世界 / 记忆维护留到第二步。
   story,
 
-  /// **第二步·状态维护**：正文完成后**单独发新请求**，只调工具维护
-  /// **记忆总结**；文本通道只进维护流式框，绝不进入正文。
+  /// **第二步·状态维护**：正文完成后**单独发新请求**，在同一次响应里用工具
+  /// 更新世界状态并维护**记忆总结**；文本通道只进维护流式框，绝不进入正文。
   /// 维护失败 / 取消不丢正文，最终由调用方落库并挂黄框提示。
   state,
 }
@@ -167,8 +168,9 @@ class AgentRoundResult {
   /// 最后一次响应的 responseId（无状态平台为空）。
   final String responseId;
 
-  /// 第二步维护是否真正完成：本轮记忆条目恰好一条、档位要求的合并已落地、
-  /// 且维护期间没有失败 / 取消。
+  /// 第二步维护是否真正完成：档位托管的各栏目都无缺口（世界状态被真实编辑或
+  /// 声明无变化、记忆栏恰好一条本轮条目）、档位要求的合并已落地、且维护期间
+  /// 没有失败 / 取消。
   final bool maintenanceCompleted;
 
   /// 第二步维护是否被用户取消（正文仍会由调用方落库并挂警告）。
@@ -216,16 +218,18 @@ class AgentRoundResult {
 /// ## 档位（[AgentModeProfile]）
 ///
 /// 当前唯一的 Agent 档位（Lv.1）为**两步流程**，差异全部来自 [profile]
-/// （不在本类里散落档位判断）。世界状态 / 角色状态随正文文本携带，
-/// **只有历史（记忆总结）走工具**：
-/// 1. **第一步·调研**（[AgentStage.prepare]）：`narrchat_readHistory` 读一次 +
-///    按需联网搜索 / 打开页（可多步）；**不写记忆、不写正文**，本步文本一律
-///    不采纳。读完历史那一回合即结束（无联网意图时不必再等模型收手）。
-/// 2. **第一步·正文**（[AgentStage.story]）：调研结束后**立刻**写 5 区块正文；
-///    状态编辑在第一步一律被拒绝，记忆维护留到第二步。
+/// （不在本类里散落档位判断）。世界状态 / 记忆总结走工具，角色状态随正文携带：
+/// 1. **第一步·调研**（[AgentStage.prepare]）：`narrchat_readWorldState` +
+///    `narrchat_readHistory` 在**同一回合**各读一次（+ 按需联网搜索 / 打开页，
+///    可多步）；**不写状态、不写正文**，本步文本一律不采纳。两栏读完那一回合
+///    即结束（无联网意图时不必再等模型收手）。
+/// 2. **第一步·正文**（[AgentStage.story]）：调研结束后**立刻**写 4 区块正文
+///    （剧情 / 行动 / 时间 / 角色状态）；状态编辑在第一步一律被拒绝，状态维护
+///    留到第二步。
 /// 3. **第二步·状态维护**（[AgentStage.state]）：正文完成后**单独发新请求**，
-///    只根据正文的 `## 当前时间` 用 `op=append` 落**恰好一条**本轮记忆条目；
-///    维护失败 / 取消不丢正文，由调用方统一落库并挂黄框。
+///    在同一响应里用世界状态编辑器按正文情节改实际变化行、并用历史编辑器
+///    `op=append` 落**恰好一条**本轮记忆条目；维护失败 / 取消不丢正文，由调用方
+///    统一落库并挂黄框。
 ///
 /// 所有步都只累积在内存里；调用方在 [run] 返回后**统一入库一次**。
 /// Token 按「主模型 / 子模型」分桶：第一步（创作步）归主模型，第二步（非创作步）
@@ -246,11 +250,11 @@ class AgentRoundResult {
 /// 加上续接帧不回传模型自己刚写的正文，导致一次请求里反复生成多份正文。
 /// 现在每步各自只有一个正确动作：
 ///
-/// 1. **第一步·调研**（[AgentStage.prepare]）：读史 + 联网，只备事实依据。
+/// 1. **第一步·调研**（[AgentStage.prepare]）：读世界 + 读记忆 + 联网，备事实依据。
 /// 2. **第一步·正文**（[AgentStage.story]）：基于调研结果写正文；
 ///    `## 当前时间` 是正文小节（时间不属于工具）。
-/// 3. **第二步·维护**（[AgentStage.state]）：正文已写完，单独维护记忆总结；
-///    维护文本只进流式维护框，不会成为正文。
+/// 3. **第二步·维护**（[AgentStage.state]）：正文已写完，同一次响应里更新
+///    世界状态并维护记忆总结；维护文本只进流式维护框，不会成为正文。
 ///
 /// 记忆条目从正文派生（正文里的 `## 当前时间` 就是条目时间），不再要求模型
 /// 先凭大纲写记忆、再让正文与大纲对齐；偏差更小，也省掉一次长上下文回读。
@@ -281,7 +285,7 @@ class AgentRoundResult {
 ///   锚点来源；第一步漏读时仍允许补读；
 /// - 正文采纳时还会**剥离**正文里出现的、由工具维护的状态类二级标题段
 ///   （模型违规模仿格式的兜底清洗，见 [_stripStateSectionsIn]；
-///   当前档位只剥离 `## 记忆总结`，世界 / 角色本就是正文的一部分）。
+///   当前档位剥离 `## 世界状态` 与 `## 记忆总结`，角色状态本就是正文的一部分）。
 ///
 /// ## 帧级正文分类（单一真源）
 ///
@@ -399,7 +403,7 @@ class AgentRoundRunner {
 
   final bool chaining;
 
-  /// 调研步的最大回合数：读史 + 联网搜索 / 打开页。
+  /// 调研步的最大回合数：读世界 + 读记忆 + 联网搜索 / 打开页。
   final int maxPrepFrames;
 
   /// 正文步的最大回合数。
@@ -569,8 +573,8 @@ class AgentRoundRunner {
     await _runStoryStage(stream, onRequestBody, isCancelled);
     final story = _adopted.isNotEmpty ? _adopted : _lastFallback;
 
-    // 第二步：维护记忆总结。**无条件**发起（合规流程也要写本轮条目）；
-    // 维护失败 / 取消都只转成警告，不丢正文。
+    // 第二步：维护世界状态与记忆总结。**无条件**发起（合规流程也要写本轮条目、
+    // 更新世界状态）；维护失败 / 取消都只转成警告，不丢正文。
     if (story.isNotEmpty) {
       // 第一步 = 正文步，保持完整；进入第二步（非正文步）前，把前序
       // reasoning 改成压缩版，并断掉有状态续接，确保服务端真正收到压缩结果。
@@ -603,7 +607,7 @@ class AgentRoundRunner {
     // 终态复检：维护失败 / 取消 + 仍存在的缺口 + 未修复的编辑失败 → 警告。
     _warnings.clear();
     if (_maintenanceCancelled) {
-      _warnings.add('状态维护已中断（本轮正文已保存，记忆总结未补全）');
+      _warnings.add('状态维护已中断（本轮正文已保存，世界状态 / 记忆总结未补全）');
     } else if (_maintenanceError != null) {
       _warnings.add('状态维护未完成（本轮正文已保存）：$_maintenanceError');
     }
@@ -680,7 +684,7 @@ class AgentRoundRunner {
   List<StateGap> _gaps(String story) => inspectState(
     copy: workingCopy,
     story: story,
-    // 只判定本档位由工具维护的栏目（当前档位 = 仅历史）。
+    // 只判定本档位由工具维护的栏目（当前档位 = 世界状态 + 记忆总结）。
     sections: profile.toolSections,
     // 懒修改检查只对「角色状态由工具维护」的档位有意义；当前档位不注册
     // 角色栏目，故恒为 false（角色工具与检查保留为框架）。
@@ -688,12 +692,13 @@ class AgentRoundRunner {
   );
 
   // ---------------------------------------------------------------------------
-  // 调研阶段（读史 + 按需联网）
+  // 调研阶段（读世界 + 读记忆 + 按需联网）
   // ---------------------------------------------------------------------------
 
-  /// 调研步：模型读历史（一次）、按需联网搜索 / 打开页（可多步）。
+  /// 调研步：模型读世界状态与记忆（各一次，同一回合并批发出）、按需联网搜索 /
+  /// 打开页（可多步）。
   ///
-  /// **不产出记忆、不产出正文**：本步只负责把「事实依据」（历史锚点 +
+  /// **不产出状态、不产出正文**：本步只负责把「事实依据」（两栏锚点 +
   /// 现实资料）备齐，模型在该步写什么都一律丢弃——文本通道在此
   /// **不上屏、不采纳**（[_FrameGate] 只对正文回合放行，[_absorbFrame] 也只对
   /// 正文回合做分类）。调研结束后由 `run` 立刻进入正文步。
@@ -703,9 +708,9 @@ class AgentRoundRunner {
   ///
   /// 退出条件（三者任一）：
   /// 1. 本回合**没有工具调用**（调研结束）；
-  /// 2. 本回合工具**只有读取器**（`narrchat_readHistory`）——读完历史且没有联网
-  ///    意图，立刻进入正文；若模型读完史才发现要联网，它可以在正文回合调搜索
-  ///    工具（工具集是超集，执行器照常执行，随后正文继续）；
+  /// 2. 本回合工具**只有读取器**（世界状态 / 历史）——两栏读完且没有联网意图，
+  ///    立刻进入正文；若模型读完才发现要联网，它可以在正文回合调搜索工具
+  ///    （工具集是超集，执行器照常执行，随后正文继续）；
   /// 3. 本回合工具**全是编辑器**（模型跳步抢写状态）——编辑器在第一步一律被
   ///    拒绝，本回合文本同样丢弃，随后照常进入正文。
   Future<void> _runPrepareStage(
@@ -736,7 +741,7 @@ class AgentRoundRunner {
   // ---------------------------------------------------------------------------
 
   /// 正文只在正文阶段产生：清空调研阶段可能留下的候选（模型跳步抢写的正文
-  /// 一律作废）。状态编辑在第一步被拒绝，记忆是否齐全由维护步判定。
+  /// 一律作废）。状态编辑在第一步被拒绝，两栏是否齐全由维护步判定。
   Future<void> _runStoryStage(
     bool stream,
     void Function(String requestBody)? onRequestBody,
@@ -746,7 +751,7 @@ class AgentRoundRunner {
     _adoptedByHeading = false;
     _lastFallback = '';
     _modelProblems.clear();
-    // 把「调研已结束、现在只写五个区块、记忆留到下一步」说在最近处
+    // 把「调研已结束、现在只写四个区块、状态维护留到下一步」说在最近处
     // （文案真源 = `promptInterface.stageStory`，与系统契约口径一致）。
     _appendStageDirective(AgentStage.story);
     for (var i = 0; i < maxStoryFrames; i++) {
@@ -797,8 +802,8 @@ class AgentRoundRunner {
     var pending = [...problems, ..._truncationNotes];
     _truncationNotes.clear();
     for (var i = 0; i < maxStateFrames; i++) {
-      // 维护步只维护记忆总结：读取结果优先复用第一步；第一步漏读时才允许补读。
-      // 修复回合复用上一回合的失败回传与栏目全文，不重复读取。
+      // 维护步维护世界状态与记忆总结：读取结果优先复用第一步；第一步漏读时才
+      // 允许补读。修复回合复用上一回合的失败回传与栏目全文，不重复读取。
       _appendStageDirective(AgentStage.state, first: i == 0, problems: pending);
       _modelProblems.clear();
       final gate = _FrameGate(stage: AgentStage.state, sink: _sink);
@@ -822,19 +827,25 @@ class AgentRoundRunner {
           _maintenanceSatisfied()) {
         return;
       }
-      // 只要清单还有缺项 / 记忆仍不完整就继续下一回合修复：模型「空手回合」
+      // 只要清单还有缺项 / 两栏仍不完整就继续下一回合修复：模型「空手回合」
       // （只回文本 / 只试探读取）不再提前结束维护——上限兜底。
     }
   }
 
-  /// 维护完成判定（应用侧事实）：历史栏被真实编辑过、当前没有失败登记、
-  /// **恰好一条**本轮（轮次 = N）条目，且档位要求的合并已落地。
+  /// 维护完成判定（应用侧事实）：档位托管的栏目都无缺口（世界状态被真实编辑或
+  /// 声明无变化；记忆栏**恰好一条**本轮（轮次 = N）条目）、当前没有失败登记，
+  /// 且档位要求的合并已落地。
+  ///
+  /// 缺口比对复用 [_gaps]（与用户可见的缺项提示同源），不另写一套判定。
   bool _maintenanceSatisfied() {
-    const section = AgentStateSection.memorySummary;
-    if (!workingCopy.touchedSections.contains(section) ||
-        workingCopy.failedSections.contains(section) ||
-        memoryEntryCount(workingCopy.memorySummary, workingCopy.roundIndex) !=
-            1) {
+    // 世界状态 / 记忆总结都必须是「已处理」状态（漏项会在这里直接判否）。
+    if (_gaps(_storyForChecks).isNotEmpty) return false;
+    // 已落地过真实编辑、但最后一次编辑又失败：不能算完成。
+    if (workingCopy.failedSections.any(profile.toolSections.contains)) {
+      return false;
+    }
+    if (memoryEntryCount(workingCopy.memorySummary, workingCopy.roundIndex) !=
+        1) {
       return false;
     }
     final plan = memoryMergePlan;
@@ -872,9 +883,9 @@ class AgentRoundRunner {
 
   /// 维护回合指令（简短中文概述；工具名按当前档位的栏目清单生成）。
   ///
-  /// 当前档位只有历史这件事（世界 / 角色由正文携带、正文已产出，本阶段不得
-  /// 改写正文），且它是「记忆条目没落地」的兜底。世界 / 角色栏目与编辑器仍保留
-  /// 为框架，后续档位启用时会自动进入这里（文案由 `PromptV3Context` 按栏目生成）。
+  /// 当前档位托管**世界状态与记忆总结**两栏（正文已产出，本阶段不得改写正文，
+  /// 也不得碰角色状态 / 当前时间）。文案真源 = `PromptV3Context.stageState`；
+  /// 角色栏目与编辑器仍保留为框架，后续档位启用时会自动进入这里。
   Map<String, dynamic> _stateDirective(
     List<String> problems, {
     required bool first,
@@ -991,7 +1002,7 @@ class AgentRoundRunner {
           'content': _prompt.stagePrepare(const AgentStageRequest()),
         });
       case AgentStage.story:
-        // 把「现在只写五个区块」说在最近处（与系统契约同一真源）。
+        // 把「现在只写四个区块」说在最近处（与系统契约同一真源）。
         _items.add({
           'role': 'user',
           'content': _prompt.stageStory(const AgentStageRequest()),
@@ -1018,7 +1029,8 @@ class AgentRoundRunner {
       RequestFrameOutline(
         label: '调研回合',
         note:
-            '第一步·调研：读历史、按需联网搜索 / 打开页'
+            '第一步·调研：读世界状态与记忆总结（同一回合两个读取器）、'
+            '按需联网搜索 / 打开页'
             '（遇工具调用会继续续回合，直到调研结束；随后立刻生成正文）。',
         body: _frameBody(AgentStage.prepare),
       ),
@@ -1028,8 +1040,8 @@ class AgentRoundRunner {
       RequestFrameOutline(
         label: '正文回合',
         note:
-            '第一步·正文：调研结束后发出，写本轮 5 区块正文'
-            '（不写记忆总结、不调用历史编辑器）。',
+            '第一步·正文：调研结束后发出，写本轮 4 区块正文'
+            '（不写世界状态 / 记忆总结、不调用状态编辑器）。',
         body: _frameBody(AgentStage.story),
       ),
     );
@@ -1039,7 +1051,8 @@ class AgentRoundRunner {
         label: '维护回合',
         note:
             '第二步·状态维护：正文完成后作为单独的新请求发出，'
-            '只补本轮记忆总结 / 合并（思考强度沿用用户设置）。',
+            '在同一次响应里更新世界状态并补本轮记忆总结 / 合并'
+            '（思考强度沿用用户设置）。',
         body: _frameBody(AgentStage.state),
       ),
     );
@@ -1206,9 +1219,9 @@ class AgentRoundRunner {
   /// 写进正文时，剥离自该 `## 标题` 起、到下一个 `##` 标题为止的段落，
   /// 保住正文唯一性。
   ///
-  /// 剥离范围 = [AgentModeProfile.bannedStoryHeadings]（当前档位 = 仅记忆总结；
-  /// 世界与角色状态正是当前档位正文的合法组成部分。世界 / 角色栏目若将来被
-  /// 某个档位的工具托管，会自动加入剥离范围）。
+  /// 剥离范围 = [AgentModeProfile.bannedStoryHeadings]（当前档位 =
+  /// `## 世界状态` 与 `## 记忆总结`；角色状态是正文的合法组成部分）。栏目若
+  /// 将来被某个档位的工具托管，会自动加入剥离范围。
   String _stripStateSectionsIn(String content) {
     final banned = profile.bannedStoryHeadings;
     if (banned.isEmpty) return content;
@@ -1228,8 +1241,8 @@ class AgentRoundRunner {
   /// 执行一回合的全部工具调用（并行语义：逐个执行，条目按调用顺序回传）。
   ///
   /// [stage] 决定护栏：
-  /// - **第一步**（调研 / 正文）拒绝状态编辑器：记忆维护只允许在第二步做；
-  /// - **第二步**只允许记忆编辑器与必要的历史读取：拒绝联网，重复读取按
+  /// - **第一步**（调研 / 正文）拒绝状态编辑器：状态维护只允许在第二步做；
+  /// - **第二步**只允许世界 / 历史编辑器与必要的读取：拒绝联网，重复读取按
   ///   [_refusedRepeatRead] 拒绝。
   Future<void> _executeTools(
     AiCallResult result,
@@ -1298,13 +1311,13 @@ class AgentRoundRunner {
     }
   }
 
-  /// 第一步（调研 / 正文）拒绝所有状态编辑器：记忆维护只允许在第二步做。
+  /// 第一步（调研 / 正文）拒绝所有状态编辑器：状态维护只允许在第二步做。
   bool _refusedEarlyStateEdit(AiToolCall tc, AgentStage stage) {
     if (stage == AgentStage.state) return false;
     return _editSectionByTool.containsKey(tc.name);
   }
 
-  /// 第二步只维护记忆总结：联网工具在维护步一律不执行。
+  /// 第二步只维护世界状态与记忆总结：联网工具在维护步一律不执行。
   bool _refusedMaintenanceSearch(AiToolCall tc, AgentStage stage) {
     if (stage != AgentStage.state) return false;
     return tc.name == 'narrchat_webSearch' ||
@@ -1364,7 +1377,8 @@ class AgentRoundRunner {
           '该栏目的全文**已在对话中**（你本轮早先自己读取的结果；'
           '写正文不会改变状态，只有编辑会），本次不再重复读取：'
           '请直接从上面已有的 `<${section.tag}>` 块**逐字复制** `before` 锚点，'
-          '并在本回合直接按清单调用对应编辑器（本栏用 $editTool）。',
+          '并在本回合直接按清单调用对应编辑器（本栏用 $editTool；两栏都要改时'
+          '在**同一次响应**里一起发出）。',
       // 非状态缺口：不写入缺项清单（它属于流程违规，不是待修栏目）。
       isStateTool: false,
     );
@@ -1392,7 +1406,7 @@ class AgentRoundRunner {
     );
   }
 
-  /// 第二步调用联网工具：不执行，维护步只维护记忆总结。
+  /// 第二步调用联网工具：不执行，维护步只维护世界状态与记忆总结。
   AgentToolOutcome _refusedMaintenanceSearchOutcome(
     AiToolCall tc,
     String summary,
@@ -1404,10 +1418,11 @@ class AgentRoundRunner {
       argsSummary: summary,
       subject: subject,
       applied: false,
-      message: '状态维护只维护记忆总结，维护步不联网',
+      message: '状态维护只维护世界状态与记忆总结，维护步不联网',
       modelOutput:
-          '这是第二步「状态维护」：只能维护记忆总结，不能联网搜索或打开页面。'
-          '请直接根据正文的 `## 当前时间` 用 narrchat_editHistory 追加本轮条目。',
+          '这是第二步「状态维护」：只能维护世界状态与记忆总结，不能联网搜索或'
+          '打开页面。请在同一次响应里用 narrchat_editWorldState 更新世界状态、'
+          '用 narrchat_editHistory 追加本轮记忆条目。',
       isStateTool: false,
     );
   }

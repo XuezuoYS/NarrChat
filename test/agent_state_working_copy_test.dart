@@ -349,7 +349,7 @@ void main() {
           baseRound.memorySummary);
     });
 
-    test('读取器描述与 v3 契约引用的标签 / 工具名与渲染器一致（历史栏目）', () {
+    test('读取器描述与 v3 契约引用的标签 / 工具名与渲染器一致（世界 + 历史）', () {
       final c = copy(lastRound: baseRound);
       final tools = {
         for (final tool in buildStateTools(
@@ -361,7 +361,7 @@ void main() {
       // v3 实发文本：Lv.1 的 accord 契约（含输出区块契约与状态工具契约）。
       final contract = [
         PromptV3Sections.accord(PromptMode.agentLv1, 0),
-        PromptV3Sections.stateToolContract,
+        PromptV3Sections.stateToolContract(),
       ].join('\n');
       for (final section in AgentModeProfile.lv1.toolSections) {
         final tag = '<${section.tag}>';
@@ -374,18 +374,28 @@ void main() {
         );
         expect(contract, contains(agentReadToolName(section)),
             reason: '契约未引用读取器');
+        expect(contract, contains(agentEditToolName(section)),
+            reason: '契约未引用编辑器');
       }
       // 时间在正文（## 当前时间），契约与快照都不再以 <time> 引用。
       final world = c.renderSection(AgentStateSection.worldState);
       expect(world, isNot(contains('<time>')));
       expect(contract, isNot(contains('<time>')));
-      // 当前档位只引用历史一读一写；世界 / 角色工具是保留框架，不进 system 契约。
+      // 当前档位引用世界 + 历史两读两写；角色工具是保留框架，不进 system 契约。
+      expect(contract, contains(kReadWorldStateToolName));
+      expect(contract, contains(kEditWorldStateToolName));
       expect(contract, contains(kReadHistoryToolName));
       expect(contract, contains(kEditHistoryToolName));
-      expect(contract, isNot(contains(kReadWorldStateToolName)));
-      expect(contract, isNot(contains(kEditWorldStateToolName)));
       expect(contract, isNot(contains(kReadCharacterStateToolName)));
       expect(contract, isNot(contains(kEditCharacterStateToolName)));
+      // 正文区块 + 工具托管的标题 = 6 个区块全集（标题链单一真源不漂移）。
+      expect(
+        {
+          ...PromptV3Sections.agentBodySectionOrder,
+          ...AgentModeProfile.lv1.bannedStoryHeadings,
+        },
+        PromptV3Sections.sectionOrder.toSet(),
+      );
     });
   });
 }

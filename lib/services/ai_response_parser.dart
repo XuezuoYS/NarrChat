@@ -204,19 +204,18 @@ class AiResponseParser {
         ('currentTime', parsed.currentTime),
       ]);
 
-  /// Agent **Lv.1** 正文序列化：五个小节（`## 剧情演绎` → `## 推荐行动` →
-  /// `## 当前时间` → `## 世界状态` → `## 角色状态`）。
+  /// Agent **Lv.1** 正文序列化：四个小节（`## 剧情演绎` → `## 推荐行动` →
+  /// `## 当前时间` → `## 角色状态`）。
   ///
-  /// 与 [serialize] 的差别只有一处：**不含 `## 记忆总结`**——Lv.1 的历史由
-  /// 历史工具读写，历史里出现 `## 记忆总结` 会让模型照抄它（与 Lv.2 中
-  /// 状态区块「绝不出现在历史里」是同一原因）。
+  /// 与 [serialize] 的差别：**不含 `## 世界状态` 与 `## 记忆总结`**——这两栏
+  /// 由状态工具读写，历史里出现它们会让模型照抄（与 Lv.2 中状态区块「绝不出现在
+  /// 历史里」是同一原因）。角色状态仍由正文携带，故保留。
   /// 角色状态同样按契约补回 ```markdown 围栏（见 [fenceCharacterState]）。
-  static String serializeChatWithoutMemory(ParsedAiResponse parsed) =>
+  static String serializeAgentBodyWithCharacter(ParsedAiResponse parsed) =>
       _serializeBlocks([
         ('aiNarrative', parsed.aiNarrative),
         ('recommendedAction', parsed.recommendedAction),
         ('currentTime', parsed.currentTime),
-        ('worldState', parsed.worldState),
         ('characterState', fenceCharacterState(parsed.characterState)),
       ]);
 

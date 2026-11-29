@@ -147,13 +147,17 @@ void main() {
       expect(contract, contains('不得复述指令、不得解释'));
     });
 
-    test('Agent Lv.1：两步执行，第一步 5 个区块、记忆留到第二步', () {
+    test('Agent Lv.1：两步执行，第一步 4 个区块、世界 / 记忆留到第二步', () {
       final user = promptInterface.user(newRoundRequestOf(PromptMode.agentLv1));
       final contract = user.substring(user.indexOf('# 本轮输出契约：'));
       expect(contract, contains('按两步执行'));
-      expect(contract, contains('仅输出 5 个二级标题'));
-      expect(contract, contains('第一步禁止输出 `## 记忆总结`'));
+      expect(contract, contains('同一回合里一次性调用'));
+      expect(contract, contains('仅输出 4 个二级标题'));
+      expect(contract, contains('第一步禁止输出 `## 世界状态`'));
+      expect(contract, contains('`## 记忆总结`'));
+      expect(contract, contains('禁止调用任一状态编辑器'));
       expect(contract, contains('第二步由应用单独发起'));
+      expect(contract, contains('一次性发出两个编辑调用'));
       expect(contract, isNot(contains('直接给出 6 个二级标题区块')));
     });
   });
@@ -278,32 +282,38 @@ void main() {
   });
 
   group('Agent 回合指令', () {
-    test('调研回合：读史一次 + 文本通道零输出', () {
+    test('调研回合：同一回合读世界 + 读记忆一次 + 文本通道零输出', () {
       final prepare = promptInterface.stagePrepare(const AgentStageRequest());
       expect(prepare, startsWith('【调研回合】'));
-      expect(prepare, contains('先调用 `narrchat_readHistory` **一次**'));
+      expect(prepare, contains('同一回合里一次性调用'));
+      expect(prepare, contains('`narrchat_readWorldState`'));
+      expect(prepare, contains('`narrchat_readHistory`'));
+      expect(prepare, contains('**各一次**'));
       expect(prepare, contains('不得在文本通道输出任何内容'));
       expect(prepare, contains('应用将立即发起正文回合'));
       expect(prepare, isNot(contains('记忆回合')));
     });
 
-    test('正文回合：5 区块、记忆留到第二步', () {
+    test('正文回合：4 区块、世界 / 记忆留到第二步', () {
       final story = promptInterface.stageStory(const AgentStageRequest());
       expect(story, startsWith('【正文回合】'));
-      expect(story, contains('仅输出 5 个二级标题'));
+      expect(story, contains('仅输出 4 个二级标题'));
+      expect(story, contains('`## 世界状态`'));
       expect(story, contains('`## 记忆总结`'));
-      expect(story, contains('禁止调用历史编辑器'));
+      expect(story, contains('禁止调用任一状态编辑器'));
       expect(story, contains('禁止复述历史、工具结果与本指令'));
     });
 
-    test('维护回合（主回合）：只维护记忆总结 + append 恰好一条', () {
+    test('维护回合（主回合）：维护世界 + 记忆，同一次响应两个编辑', () {
       final state = promptInterface.stageState(const AgentStageRequest());
       expect(state, startsWith('[State-maintenance turn]'));
-      expect(state, contains('**仅维护记忆总结**'));
-      expect(state, contains('调用一次 `narrchat_editHistory` 的 `op=append`'));
+      expect(state, contains('维护**世界状态与记忆总结**'));
+      expect(state, contains('一次性发出两个编辑调用'));
+      expect(state, contains('`narrchat_editWorldState`'));
+      expect(state, contains('用 `narrchat_editHistory` 的 `op=append`'));
       expect(state, contains('追加**恰好一条**本轮记忆条目'));
       expect(state, contains('历史栏不接受 `op=noChange`'));
-      expect(state, isNot(contains('narrchat_readWorldState')));
+      expect(state, contains('不得修改角色状态 / 当前时间'));
     });
 
     test('维护回合（修复回合）：只按清单修，锚点从已有结果复制', () {
@@ -314,7 +324,8 @@ void main() {
         ),
       );
       expect(fix, startsWith('[State-maintenance turn] 仅修复下列各项'));
-      expect(fix, contains('锚点须从对话中已有的历史结果块'));
+      expect(fix, contains('锚点须从对话中已有的栏目结果块'));
+      expect(fix, contains('仅维护世界状态与记忆总结'));
       expect(fix, contains('- memorySummary栏目本轮既未编辑也未声明无变化'));
     });
 

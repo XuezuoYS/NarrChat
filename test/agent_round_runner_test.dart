@@ -47,24 +47,34 @@ void main() {
         arguments: {'round': round},
       );
 
-  const String story5 =
+  /// Lv.1 正文：4 区块（世界 / 记忆由工具维护，正文只带角色状态）。
+  /// 这里故意在末尾多写一段 `## 世界状态`：正文里的该区块必须被剥离。
+  const String story4 =
       '## 剧情演绎\n殿前风冷。\n\n## 推荐行动\n递上名帖\n\n'
-      '## 当前时间\n第二天 申时\n\n## 世界状态\n- 地点：主峰\n- 天气：晴\n\n'
-      '## 角色状态\n# 主角\n## 林远\n- 气血：70';
+      '## 当前时间\n第二天 申时\n\n## 角色状态\n# 主角\n## 林远\n- 气血：70\n\n'
+      '## 世界状态\n- 地点：正文里的违规模仿';
 
+  /// 调研回合：世界状态 + 记忆总结**同一回合各读一次**（两个读取器一并发出）。
   AiCallResult prepareRead(String id) => const AiCallResult(
         content: '',
         promptTokens: 0,
         completionTokens: 0,
         responseId: 'resp_read',
-  ).copyWithToolCalls([readCall(id, AgentStateSection.memorySummary)]);
+      ).copyWithToolCalls([
+        readCall('${id}_world', AgentStateSection.worldState),
+        readCall(id, AgentStateSection.memorySummary),
+      ]);
 
-  AiCallResult historyAppend(
+  /// 维护回合：**同一次响应**里改世界状态 + 追加本轮记忆条目。
+  AiCallResult maintenanceFrame(
     String id, {
     String entry = '- 2 | 第二天 申时 | 主角前往主峰',
   }) => AiCallResult(
         content: '',
         toolCalls: [
+          editCall('${id}_world', AgentStateSection.worldState, [
+            {'op': 'append', 'newLine': '- 事件：殿前递帖'},
+          ]),
           editCall(id, AgentStateSection.memorySummary, [
             {'op': 'append', 'newLine': entry},
           ]),
@@ -78,7 +88,7 @@ void main() {
     String extra = '',
     List<AiToolCall> toolCalls = const [],
   }) => AiCallResult(
-        content: '$story5$extra',
+        content: '$story4$extra',
         toolCalls: toolCalls,
         promptTokens: 1,
         completionTokens: 1,
@@ -93,9 +103,13 @@ void main() {
         responseId: 'resp_empty',
       );
 
+  /// 维护回合：世界状态照常更新，但历史栏用被拒绝的 `noChange`（只留记忆缺口）。
   AiCallResult badHistory(String id) => AiCallResult(
         content: '',
         toolCalls: [
+          editCall('${id}_world', AgentStateSection.worldState, [
+            {'op': 'append', 'newLine': '- 事件：殿前递帖'},
+          ]),
           editCall(id, AgentStateSection.memorySummary, [
             {'op': 'noChange', 'reason': '本轮无进展'},
           ]),
@@ -242,13 +256,13 @@ void main() {
   // 主流程与顺序
   // ---------------------------------------------------------------------------
 
-  test('Lv.1 主流程：调研读史 → 直接写正文 → 单独维护记忆；共 3 回合', () async {
+  test('Lv.1 主流程：调研读两栏 → 直接写正文 → 同次响应维护两栏；共 3 回合', () async {
     final copy = workingCopy();
     final stages = <AgentStage>[];
     final h = harness(
       copy: copy,
       onStageStarted: stages.add,
-      script: [prepareRead('p1'), storyTurn(), historyAppend('m1')],
+      script: [prepareRead('p1'), storyTurn(), maintenanceFrame('m1')],
     );
 
     final result = await run(h.runner);
@@ -260,54 +274,66 @@ void main() {
     ]);
     expect(stages, [AgentStage.prepare, AgentStage.story, AgentStage.state]);
     expect(result.content, contains('殿前风冷'));
+    // 正文里违规模仿的 `## 世界状态` 被剥离，保存的正文不受工具维护栏目污染。
+    expect(result.content, isNot(contains('## 世界状态')));
+    expect(result.content, isNot(contains('正文里的违规模仿')));
+    expect(result.content, contains('## 角色状态'));
     expect(result.frames, 3);
     expect(result.maintenanceCompleted, isTrue);
     expect(result.maintenanceCancelled, isFalse);
     expect(result.warnings, isEmpty);
     expect(copy.memorySummary, contains('- 2 | 第二天 申时 | 主角前往主峰'));
-    // 维护回合是独立的 user 指令，且明确只维护记忆。
+    expect(copy.worldState, contains('- 事件：殿前递帖'));
+    expect(copy.worldState, contains('- 地点：青云宗'), reason: '追加保留旧内容');
+    // 维护回合是独立的 user 指令，同一次响应里维护两栏。
     final maintenanceInput = h.requests[2].items.last;
     expect(maintenanceInput['role'], 'user');
     expect(
       '${maintenanceInput['content']}',
       startsWith('[State-maintenance turn]'),
     );
-    expect('${maintenanceInput['content']}', contains('**仅维护记忆总结**'));
+    expect(
+      '${maintenanceInput['content']}',
+      contains('维护**世界状态与记忆总结**'),
+    );
+    expect('${maintenanceInput['content']}', contains('一次性发出两个编辑调用'));
     expect('${maintenanceInput['content']}', isNot(contains('【记忆回合】')));
   });
 
-  test('正文先于记忆：正文请求发出时记忆栏仍为空，维护请求才带编辑结果', () async {
+  test('正文先于状态：正文请求发出时两栏仍为空，维护请求才带编辑结果', () async {
     final copy = workingCopy();
     final h = harness(
       copy: copy,
-      script: [prepareRead('p1'), storyTurn(), historyAppend('m1')],
+      script: [prepareRead('p1'), storyTurn(), maintenanceFrame('m1')],
     );
 
     await run(h.runner);
 
-    // 第 2 个请求（正文）之前只有读史结果，没有历史编辑。
+    // 第 2 个请求（正文）之前只有两栏读取结果，没有任何编辑。
     final storyItems = h.requests[1].items;
-    expect(
-      storyItems.any(
-        (i) =>
-            i['type'] == 'function_call' && i['name'] == kEditHistoryToolName,
-      ),
-      isFalse,
-    );
+    for (final name in [kEditHistoryToolName, kEditWorldStateToolName]) {
+      expect(
+        storyItems.any(
+          (i) => i['type'] == 'function_call' && i['name'] == name,
+        ),
+        isFalse,
+        reason: '正文之前不应有 $name',
+      );
+    }
     expect(copy.memorySummary, isNotEmpty, reason: '维护结束后才写入');
   });
 
-  test('第一步调用历史编辑器被拒绝：记忆只允许在第二步维护', () async {
+  test('第一步调用状态编辑器被拒绝：两栏只允许在第二步维护', () async {
     final copy = workingCopy();
     final h = harness(
       copy: copy,
       script: [
-      // 调研回合：模型跳步直接写记忆 → 拒绝；本回合没有正文，进入正文步。
+      // 调研回合：模型跳步直接写世界状态 → 拒绝；本回合没有正文，进入正文步。
       AiCallResult(
         content: '',
         toolCalls: [
-          editCall('early', AgentStateSection.memorySummary, [
-            {'op': 'append', 'newLine': '- 2 | 第二天 申时 | 抢写'},
+          editCall('early', AgentStateSection.worldState, [
+            {'op': 'append', 'newLine': '- 事件：抢写'},
           ]),
         ],
         promptTokens: 1,
@@ -315,7 +341,7 @@ void main() {
         responseId: 'resp_early',
       ),
       storyTurn(),
-      historyAppend('m1'),
+      maintenanceFrame('m1'),
       ],
     );
 
@@ -324,11 +350,11 @@ void main() {
     final early = result.outcomes.firstWhere((o) => o.callId == 'early');
     expect(early.applied, isFalse);
     expect(early.message, contains('第二步维护'));
-    expect(copy.memorySummary, isNot(contains('抢写')));
+    expect(copy.worldState, isNot(contains('抢写')));
     expect(result.maintenanceCompleted, isTrue);
   });
 
-  test('第二步拒绝联网：维护只维护记忆总结', () async {
+  test('第二步拒绝联网：维护只维护世界状态与记忆总结', () async {
     final copy = workingCopy();
     final h = harness(
       copy: copy,
@@ -344,7 +370,7 @@ void main() {
             name: 'narrchat_webSearch',
             arguments: {'query': '不该搜索'},
           ),
-          ...historyAppend('m1').toolCalls,
+          ...maintenanceFrame('m1').toolCalls,
         ],
         promptTokens: 1,
         completionTokens: 1,
@@ -380,7 +406,7 @@ void main() {
         completionTokens: 1,
         responseId: 'resp_read2',
       ),
-      historyAppend('m1'),
+      maintenanceFrame('m1'),
       ],
     );
 
@@ -403,6 +429,111 @@ void main() {
     expect(result.maintenanceCompleted, isTrue);
   });
 
+  test('维护步重复读取已提供的世界状态同样被拒绝', () async {
+    final copy = workingCopy();
+    final h = harness(
+      copy: copy,
+      script: [
+        prepareRead('p1'),
+        storyTurn(),
+        AiCallResult(
+          content: '',
+          toolCalls: [readCall('w_read', AgentStateSection.worldState)],
+          promptTokens: 1,
+          completionTokens: 1,
+          responseId: 'resp_read2',
+        ),
+        maintenanceFrame('m1'),
+      ],
+    );
+
+    final result = await run(h.runner);
+
+    final refused = result.outcomes.firstWhere((o) => o.callId == 'w_read');
+    expect(refused.applied, isFalse);
+    expect(refused.message, contains('不再重复读取'));
+    final refusedOutput = h.requests[3].items.firstWhere(
+      (i) => i['type'] == 'function_call_output' && i['call_id'] == 'w_read',
+    );
+    expect('${refusedOutput['output']}', contains('<worldState>'));
+    expect(result.maintenanceCompleted, isTrue);
+  });
+
+  test('维护漏改世界状态 → 缺口点名世界编辑器，修复回合补齐后完成', () async {
+    final copy = workingCopy();
+    final h = harness(
+      copy: copy,
+      script: [
+        prepareRead('p1'),
+        storyTurn(),
+        // 第 1 个维护回合：只补记忆，世界状态没动。
+        AiCallResult(
+          content: '',
+          toolCalls: [
+            editCall('m1', AgentStateSection.memorySummary, [
+              {'op': 'append', 'newLine': '- 2 | 第二天 申时 | 主角前往主峰'},
+            ]),
+          ],
+          promptTokens: 1,
+          completionTokens: 1,
+          responseId: 'resp_state1',
+        ),
+        // 修复回合：按缺口清单补世界状态（记忆已落地，不再追加）。
+        AiCallResult(
+          content: '',
+          toolCalls: [
+            editCall('w1', AgentStateSection.worldState, [
+              {'op': 'append', 'newLine': '- 事件：殿前递帖'},
+            ]),
+          ],
+          promptTokens: 1,
+          completionTokens: 1,
+          responseId: 'resp_state2',
+        ),
+      ],
+    );
+
+    final result = await run(h.runner);
+
+    expect(h.requests, hasLength(4));
+    final repairDirective = '${h.requests[3].items.last['content']}';
+    expect(repairDirective, contains('「<worldState>」栏目本轮既没编辑'));
+    expect(repairDirective, contains(kEditWorldStateToolName));
+    expect(result.maintenanceCompleted, isTrue);
+    expect(result.warnings, isEmpty);
+    expect(copy.worldState, contains('- 事件：殿前递帖'));
+  });
+
+  test('维护用尽仍漏世界状态 → maintenanceCompleted=false + 黄框点名', () async {
+    final copy = workingCopy();
+    final h = harness(
+      copy: copy,
+      maxStateFrames: 2,
+      script: [
+        prepareRead('p1'),
+        storyTurn(),
+        AiCallResult(
+          content: '',
+          toolCalls: [
+            editCall('m1', AgentStateSection.memorySummary, [
+              {'op': 'append', 'newLine': '- 2 | 第二天 申时 | 主角前往主峰'},
+            ]),
+          ],
+          promptTokens: 1,
+          completionTokens: 1,
+          responseId: 'resp_state1',
+        ),
+        emptyTurn('（维护回合空手）'),
+      ],
+    );
+
+    final result = await run(h.runner);
+
+    expect(result.maintenanceCompleted, isFalse);
+    expect(result.warnings.join(), contains('世界状态本轮未更新'));
+    expect(result.warnings.join(), isNot(contains('记忆总结本轮未更新')));
+  });
+
   test('调研漏读历史时，维护步允许补读一次', () async {
     final copy = workingCopy();
     final h = harness(
@@ -414,7 +545,7 @@ void main() {
         content: '',
         toolCalls: [
           readCall('m_read', AgentStateSection.memorySummary),
-          ...historyAppend('m_edit').toolCalls,
+          ...maintenanceFrame('m_edit').toolCalls,
         ],
         promptTokens: 1,
         completionTokens: 1,
@@ -457,7 +588,7 @@ void main() {
       storyTurn(),
       AiCallResult(
         content: '## 剧情演绎\n维护回合又写了一份正文',
-        toolCalls: historyAppend('m1').toolCalls,
+        toolCalls: maintenanceFrame('m1').toolCalls,
         promptTokens: 1,
         completionTokens: 1,
         responseId: 'resp_state',
@@ -486,7 +617,7 @@ void main() {
     final copy = workingCopy();
     final h = harness(
       copy: copy,
-      script: [emptyTurn(''), emptyTurn('没有标题的兜底正文'), historyAppend('m1')],
+      script: [emptyTurn(''), emptyTurn('没有标题的兜底正文'), maintenanceFrame('m1')],
     );
 
     final result = await run(h.runner);
@@ -506,7 +637,7 @@ void main() {
       prepareRead('p1'),
       storyTurn(),
       emptyTurn('（维护 0：空手）'),
-      historyAppend('m1'),
+      maintenanceFrame('m1'),
       ],
     );
 
@@ -591,7 +722,7 @@ void main() {
         responseId: 'r1',
       ),
       storyTurn().copyWithUsage(prompt: 4, completion: 5, cached: 2),
-      historyAppend('m1').copyWithUsage(prompt: 6, completion: 7, cached: 3),
+      maintenanceFrame('m1').copyWithUsage(prompt: 6, completion: 7, cached: 3),
       ],
     );
 
@@ -612,7 +743,7 @@ void main() {
         storyTurn().copyWithUsage(prompt: 4, completion: 5, cached: 2),
       ],
       subScript: [
-        historyAppend('m1').copyWithUsage(prompt: 6, completion: 7, cached: 3),
+        maintenanceFrame('m1').copyWithUsage(prompt: 6, completion: 7, cached: 3),
       ],
     );
 
@@ -646,7 +777,7 @@ void main() {
       compressNonBodyReasoning: false,
       subagentModelName: 'cheap-model',
       script: [prepareRead('p1'), storyTurn()],
-      subScript: [historyAppend('m1')],
+      subScript: [maintenanceFrame('m1')],
     );
 
     await run(h.runner);
@@ -666,7 +797,7 @@ void main() {
       copy: copy,
       streamForStage: (stage) => stage != AgentStage.state,
       script: [prepareRead('p1'), storyTurn()],
-      subScript: [historyAppend('m1')],
+      subScript: [maintenanceFrame('m1')],
     );
 
     await run(h.runner);
@@ -681,7 +812,7 @@ void main() {
       copy: copy,
       chaining: true,
       compressNonBodyReasoning: false,
-      script: [prepareRead('p1'), storyTurn(), historyAppend('m1')],
+      script: [prepareRead('p1'), storyTurn(), maintenanceFrame('m1')],
     );
 
     await run(h.runner);
@@ -705,7 +836,7 @@ void main() {
       prepareRead('p1'),
       storyTurn(),
       truncatedState('a'),
-      historyAppend('b'),
+      maintenanceFrame('b'),
       ],
     );
 
@@ -759,7 +890,7 @@ void main() {
         prepareRead('p1'),
         storyTurn(),
         truncatedState('a'),
-        historyAppend('b'),
+        maintenanceFrame('b'),
       ],
     );
 
@@ -806,11 +937,14 @@ void main() {
       AiCallResult(
         content: '',
         toolCalls: [
+          editCall('w1', AgentStateSection.worldState, [
+            {'op': 'append', 'newLine': '- 事件：殿前递帖'},
+          ]),
           editCall('m1', AgentStateSection.memorySummary, [
             {
               'op': 'set',
-                'before':
-                    '- 1 | 第一天 | 一\n- 2 | 第二天 | 二\n'
+              'before':
+                  '- 1 | 第一天 | 一\n- 2 | 第二天 | 二\n'
                   '- 3 | 第三天 | 三\n- 4 | 第四天 | 四\n- 5 | 第五天 | 五',
               'newLine': '- 1 - 5 | 第一天 ~ 第五天 | 前五轮摘要',
             },
@@ -864,6 +998,9 @@ void main() {
         AiCallResult(
           content: '',
           toolCalls: [
+            editCall('w1', AgentStateSection.worldState, [
+              {'op': 'append', 'newLine': '- 事件：殿前递帖'},
+            ]),
             editCall('m1', AgentStateSection.memorySummary, [
               {'op': 'append', 'newLine': '- 11 | 第十一天 | 本轮'},
             ]),
@@ -955,7 +1092,7 @@ void main() {
           responseId: 'resp_prep',
         ),
         AiCallResult(
-          content: story5,
+          content: story4,
           reasoningContent: storyLong,
           reasoningItems: const [
             AiReasoningItem(id: 'r_story', text: storyLong),
@@ -964,7 +1101,7 @@ void main() {
           completionTokens: 1,
           responseId: 'resp_story',
         ),
-        historyAppend('h1'),
+        maintenanceFrame('h1'),
       ],
     );
 
@@ -1006,7 +1143,7 @@ void main() {
           responseId: 'resp_prep',
         ),
         AiCallResult(
-          content: story5,
+          content: story4,
           reasoningContent: storyLong,
           reasoningItems: const [
             AiReasoningItem(id: 'r_story', text: storyLong),
@@ -1015,7 +1152,7 @@ void main() {
           completionTokens: 1,
           responseId: 'resp_story',
         ),
-        historyAppend('h1'),
+        maintenanceFrame('h1'),
       ],
     );
 
@@ -1051,7 +1188,7 @@ void main() {
           responseId: 'resp_prep',
         ),
         AiCallResult(
-          content: story5,
+          content: story4,
           reasoningContent: storyLong,
           reasoningItems: const [
             AiReasoningItem(id: 'r_story', text: storyLong),
@@ -1060,7 +1197,7 @@ void main() {
           completionTokens: 1,
           responseId: 'resp_story',
         ),
-        historyAppend('h1'),
+        maintenanceFrame('h1'),
       ],
     );
 
@@ -1093,7 +1230,7 @@ void main() {
           responseId: 'resp_prep',
         ),
         storyTurn(),
-        historyAppend('h1'),
+        maintenanceFrame('h1'),
       ],
     );
 
@@ -1126,7 +1263,7 @@ void main() {
           completionTokens: 1,
           responseId: 'resp_state_1',
         ),
-        historyAppend('h1'),
+        maintenanceFrame('h1'),
       ],
     );
 

@@ -2,6 +2,7 @@ import '../../../utils/memory_entry_format.dart';
 import '../agent_activity.dart';
 import '../narr_agent_tool.dart';
 import 'agent_state_working_copy.dart';
+import 'state_edit_rules.dart';
 import 'state_tool_names.dart';
 
 export 'state_tool_names.dart';
@@ -15,19 +16,24 @@ export 'state_tool_names.dart';
 /// | 角色状态 | [kReadCharacterStateToolName] | [kEditCharacterStateToolName] |
 /// | 历史（记忆总结） | [kReadHistoryToolName] | [kEditHistoryToolName] |
 ///
+/// 当前唯一 Agent 档位（Lv.1）注册**世界状态 + 历史**两对（调研回合各读一次、
+/// 维护回合各写一次）；角色状态由正文携带，那一对是**保留框架**（不注册）。
+///
 /// 拆分动机（相对合并版 `narrchat_readState` / `narrchat_editSection`）：
 /// - **读多少给多少**：读取器只回自己那一栏的 `<tag>` 块，模型不必先拿到整份
 ///   状态才能改一行；同栏旧读取结果自动剔除（每栏只保留最新一份）；
 /// - **锚点归属唯一**：编辑器只改自己那一栏，`before` 必须来自**该栏**读取器
 ///   的结果，不再靠 `section` 参数对应关系；
-/// - **档位可分**：当前档位（Lv.1）只注册历史一对（世界 / 角色由正文携带）；
-///   世界 / 角色两对是**保留框架**——完整 Agent（Lv.2）已移除，当前没有任何
-///   档位把这两栏放进 `buildStateTools` 的 `sections`。
+/// - **档位可分**：工具栏目由档位档案（`AgentModeProfile.toolSections`）决定。
 ///
 /// 编辑仍是**锚定式文本替换**（不用行号）：`before` 原文锚点 + 唯一匹配校验
 /// （逐字 → 归一化 → 行内子串三级放宽），命中只替换该段行，未触及的行字节级
-/// 保留；`append` 追加到栏目末尾；`noChange` 必须附 `reason`。时间不属于任何
-/// 工具：它是正文的 `## 当前时间` 小节，由应用从正文解析写入工作副本。
+/// 保留；`append` 追加到栏目末尾；`noChange` 必须附 `reason`。**世界状态与历史
+/// 共用同一套文本编辑规则**（文案真源 = `state_edit_rules.dart`，执行路径 =
+/// [_SectionEditTool.run] + `AgentStateWorkingCopy.applyEdits`）；角色编辑器
+/// 保持框架原样，等它被正式启用时再并入同一规则。
+/// 时间不属于任何工具：它是正文的 `## 当前时间` 小节，由应用从正文解析写入
+/// 工作副本。
 ///
 /// 工具 `description` 一律**简明中文**（v3 口径：撤销中英双语，英文只保留工具名
 /// `narrchat_*` 与状态块标签 `<worldState>` / `<characterState>` / `<memorySummary>`）。
@@ -158,6 +164,10 @@ class NarrchatReadHistoryTool extends _SectionReadTool {
 // -----------------------------------------------------------------------------
 
 /// 状态编辑器基类：锚定式文本替换（一次调用只改自己那一栏）。
+///
+/// 世界状态与历史两个编辑器**共用同一套文本编辑规则**：描述里的规则段来自
+/// [stateEditRuleText]（文案单一真源），执行路径就是这里的 [run] + 工作副本的
+/// `applyEdits`，报错也由同一处产出——差别只剩「本栏特有要求」那几句。
 abstract class _SectionEditTool implements NarrAgentTool {
   _SectionEditTool(this.workingCopy, this.section);
 
@@ -256,19 +266,20 @@ abstract class _SectionEditTool implements NarrAgentTool {
 }
 
 /// `narrchat_editWorldState`：世界状态栏目的锚定式行编辑。
+///
+/// 规则文案与 `narrchat_editHistory` **同源**（[stateEditRuleText]），这里只补
+/// 世界状态自己的要求；角色编辑器不参与本次收敛。
 class NarrchatEditWorldStateTool extends _SectionEditTool {
   NarrchatEditWorldStateTool(AgentStateWorkingCopy workingCopy)
       : super(workingCopy, AgentStateSection.worldState);
 
   @override
   String get description =>
-      '按行编辑**世界状态**栏目（`<worldState>`）：只提交变更行，没动的行原样保留，'
-      '禁止重抄整栏；用原文锚点定位、**绝不数行号**：`before` 必须从 '
-      '$kReadWorldStateToolName 的结果里逐字复制（要求唯一命中，失败会回传该栏目'
-      '当前全文，让你一步重锚）。`edits` 可以放多条 `op`（每条对应一行改动）：'
-      '`append`（末尾追加）/ `set`（`before` 换成 `newLine`）/ `insertAfter` / '
-      '`delete` / `noChange`（必须写非空 `reason`）/ `reset`（仅空栏目或明确重排）。'
-      '正文里新发生的情节要点就是真实编辑，不要用 `noChange` 回避。';
+      '按行编辑**世界状态**栏目（`<worldState>`）：'
+      '${stateEditRuleText(readToolName: kReadWorldStateToolName)}'
+      '正文里新发生的情节要点、地点 / 局势 / 环境的变化就是真实编辑，'
+      '不要用 `noChange` 回避；空栏目首次写入可逐行 `append`，'
+      '或用 `reset` 一次写全。';
 }
 
 /// `narrchat_editCharacterState`：角色状态栏目的锚定式行编辑。
@@ -291,20 +302,21 @@ class NarrchatEditCharacterStateTool extends _SectionEditTool {
 }
 
 /// `narrchat_editHistory`：历史（记忆总结）栏目的锚定式行编辑。
+///
+/// 与 `narrchat_editWorldState` 共用同一段规则文案（[stateEditRuleText]）与同一条
+/// 执行路径，这里只补记忆栏独有的硬要求（每轮恰一条、不接受 `noChange`、合并）。
 class NarrchatEditHistoryTool extends _SectionEditTool {
   NarrchatEditHistoryTool(AgentStateWorkingCopy workingCopy)
       : super(workingCopy, AgentStateSection.memorySummary);
 
   @override
   String get description =>
-      '按行编辑**历史 / 记忆总结**栏目（`<memorySummary>`）：每轮一条 '
-      '`$kMemoryEntryFormat`，本轮必须用 `op=append` 追加**恰好一条**'
-      '（`{轮次}` = 本轮轮号的裸数字；`{时间}` = 本轮计划的故事内时间，'
-      '正文 `## 当前时间` 与它一致）；本栏**不接受** `op=noChange`；'
-      '`op=set` / `delete` 用于修正既有条目，以及在本轮指令要求合并时'
-      '把区间改成一条合并条目 `$kMemoryMergedEntryFormat`'
+      '按行编辑**历史 / 记忆总结**栏目（`<memorySummary>`）：'
+      '${stateEditRuleText(readToolName: kReadHistoryToolName)}'
+      '本栏每轮一条 `$kMemoryEntryFormat`，本轮必须用 `op=append` 追加**恰好一条**'
+      '（`{轮次}` = 本轮轮号的裸数字；`{时间}` = 本轮正文的 `## 当前时间`）；'
+      '本栏**不接受** `op=noChange`；`op=set` / `delete` 用于修正既有条目，'
+      '以及在本轮指令要求合并时把区间改成一条合并条目 `$kMemoryMergedEntryFormat`'
       '（一条 `op=set`，`before` = 那几行条目原文用 \\n 连接）——'
-      '仅在本轮指令要求合并时才做。'
-      '`before` 必须从 $kReadHistoryToolName 的结果里逐字复制，绝不数行号'
-      '（匹配失败会回传该栏当前全文供你重锚）。\n$kMemoryEntryFormatPrecedence';
+      '仅在本轮指令要求合并时才做。\n$kMemoryEntryFormatPrecedence';
 }

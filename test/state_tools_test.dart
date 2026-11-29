@@ -95,17 +95,54 @@ void main() {
     expect(tools['narrchat_readHistory']!.description, contains('<memorySummary>'));
   });
 
-  test('buildStateTools：Lv.1 只注册历史一读一写', () {
+  test('buildStateTools：Lv.1 注册世界 + 历史两读两写（读取器在前）', () {
     final tools = buildStateTools(
       copy(),
-      sections: const [AgentStateSection.memorySummary],
+      sections: const [
+        AgentStateSection.worldState,
+        AgentStateSection.memorySummary,
+      ],
     );
     expect(tools.map((t) => t.name), [
+      'narrchat_readWorldState',
       'narrchat_readHistory',
+      'narrchat_editWorldState',
       'narrchat_editHistory',
     ]);
-    expect(tools.first.isReadOnly, isTrue);
-    expect(tools.last.isReadOnly, isFalse);
+    expect(tools.take(2).every((t) => t.isReadOnly), isTrue);
+    expect(tools.skip(2).every((t) => !t.isReadOnly), isTrue);
+  });
+
+  test('世界状态与历史编辑器共用同一套文本编辑规则（角色工具保持原样）', () {
+    final tools = byName(copy());
+    final world = tools['narrchat_editWorldState']!.description;
+    final history = tools['narrchat_editHistory']!.description;
+
+    // 共用规则段（单一真源 `state_edit_rules.dart`）：两条描述逐句一致。
+    for (final rule in const [
+      '只提交变更行，没动的行原样保留，**禁止重抄整栏**',
+      '用原文锚点定位、**绝不数行号**',
+      '要求唯一命中，未命中会回传该栏目当前全文供你重锚',
+      '**要么全部成功、要么整栏不提交**',
+      '`append`（在栏目末尾追加）',
+      '`noChange`（声明本栏本轮无变化，必须填写非空 `reason`（最后手段））',
+      '`reset`（整栏重写，仅用于空栏目或明确重排）',
+    ]) {
+      expect(world, contains(rule), reason: '世界状态描述缺共用规则：$rule');
+      expect(history, contains(rule), reason: '历史描述缺共用规则：$rule');
+    }
+    // 锚点来源各点各的读取器（不跨栏抄锚点）。
+    expect(world, contains('narrchat_readWorldState'));
+    expect(history, contains('narrchat_readHistory'));
+    // 本栏特有要求仍保留。
+    expect(world, contains('空栏目首次写入'));
+    expect(history, contains('恰好一条'));
+    expect(history, contains('不接受'));
+    // 角色编辑器不参与本次收敛：原有关键句照旧。
+    final character = tools['narrchat_editCharacterState']!.description;
+    expect(character, contains('一条 `op` 对应一行改动'));
+    expect(character, contains('禁止懒修改'));
+    expect(character, isNot(contains('要么全部成功')));
   });
 
   test('编辑器：before 锚定命中成功，未命中 success=false（含当前行数）', () async {

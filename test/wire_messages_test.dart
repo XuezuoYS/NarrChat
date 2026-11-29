@@ -123,7 +123,7 @@ void main() {
     expect(history.last['content'], '（无正文）');
   });
 
-  test('AGENT Lv.1（chatWithoutMemory）：仅最新一轮带 5 区块，历史区块永不入历史', () {
+  test('AGENT Lv.1（agentBodyWithCharacter）：仅最新一轮带 4 区块，世界 / 记忆永不入历史', () {
     const withState = Round(
       bookUuid: 'b1',
       roundIndex: 1,
@@ -150,21 +150,22 @@ void main() {
           currentTime: '第二天 辰时',
         ),
       ],
-      shape: AssistantHistoryShape.chatWithoutMemory,
+      shape: AssistantHistoryShape.agentBodyWithCharacter,
     );
     // 更早轮次只带剧情正文（与 Chat 一致：控制上下文篇幅）。
     expect(history[1]['content'], '山门巍峨。');
-    // 最新一轮 = 5 区块（剧情 / 行动 / 时间 / 世界 / 角色），**无记忆区块**；
+    // 最新一轮 = 4 区块（剧情 / 行动 / 时间 / 角色状态），**无世界 / 记忆区块**；
     // 角色状态按契约带 ```markdown 围栏。
     expect(
       history[3]['content'],
       '## 剧情演绎\n剑光如虹。\n\n## 推荐行动\n收剑。\n\n## 当前时间\n第二天 辰时\n\n'
-      '## 世界状态\n- 地点：主峰\n\n'
       '## 角色状态\n```markdown\n## 林远\n- 气血：60\n```',
     );
     for (final m in history.where((m) => m['role'] == 'assistant')) {
+      expect('${m['content']}', isNot(contains('## 世界状态')));
       expect('${m['content']}', isNot(contains('## 记忆总结')));
       expect('${m['content']}', isNot(contains('初入宗门')));
+      expect('${m['content']}', isNot(contains('地点：主峰')));
     }
   });
 

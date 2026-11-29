@@ -16,8 +16,8 @@ import 'helpers/fakes.dart';
 /// Agent 档位（实验性功能）**开启** + Chat 兼容协议：
 /// Lv.1 两步执行器在 Chat 通道运行（调研 → 正文 → 维护）——回合转为合法的
 /// Chat messages（assistant 携带 tool_calls、工具结果以 role:tool 回传），
-/// 无 instructions / previous_response_id / tool_choice；工具集只有历史
-/// 一读一写 + 联网两件；思考强度全帧沿用用户设置。
+/// 无 instructions / previous_response_id / tool_choice；工具集 = 世界 + 历史
+/// 两读两写 + 联网两件；思考强度全帧沿用用户设置。
 void main() {
   const book = Book(
     uuid: 'b1',
@@ -98,7 +98,7 @@ void main() {
     return lines;
   }
 
-  /// Lv.1 历史编辑器调用（记忆条目先于正文落地）。
+  /// Lv.1 历史编辑器调用（一句话追加本轮条目）。
   ({String id, String name, Map<String, dynamic> args}) editHistory(
     String id,
     String newLine,
@@ -113,16 +113,35 @@ void main() {
         },
       );
 
+  /// Lv.1 世界状态编辑器调用（追加一行实际变化）。
+  ({String id, String name, Map<String, dynamic> args}) editWorld(
+    String id,
+    String newLine,
+  ) =>
+      (
+        id: id,
+        name: 'narrchat_editWorldState',
+        args: {
+          'edits': [
+            {'op': 'append', 'newLine': newLine},
+          ],
+        },
+      );
+
   /// Lv.1 历史读取器调用（调研阶段只读一次）。
   ({String id, String name, Map<String, dynamic> args}) readHistory(String id) =>
       (id: id, name: 'narrchat_readHistory', args: {'round': 1});
+
+  /// Lv.1 世界状态读取器调用（与历史同一回合各读一次）。
+  ({String id, String name, Map<String, dynamic> args}) readWorld(String id) =>
+      (id: id, name: 'narrchat_readWorldState', args: {'round': 1});
 
   List<Map<String, dynamic>> toolSchemas(Map<String, dynamic> body) =>
       ((body['tools'] as List).cast<Map<String, dynamic>>())
           .map((t) => (t['function'] as Map).cast<String, dynamic>())
           .toList();
 
-  test('Agent Lv.1 开 + Chat 协议：调研/正文/维护三回合（仅历史工具，世界/角色取自正文）', () async {
+  test('Agent Lv.1 开 + Chat 协议：调研/正文/维护三回合（世界 + 历史工具，角色取自正文）', () async {
     final stack = await TestStack.create();
     addTearDown(stack.dispose);
     await stack.seedBook(uuid: 'b1', title: '测试书');
@@ -133,24 +152,27 @@ void main() {
         bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         final idx = bodies.length;
         if (idx == 1) {
-          // 调研回合：读一次历史（只读 → 调研结束）。
-          return sse(chatFrame(tools: [readHistory('call_r')]));
+          // 调研回合：同一回合读世界 + 读历史（全只读 → 调研结束）。
+          return sse(
+            chatFrame(tools: [readWorld('call_w'), readHistory('call_r')]),
+          );
         }
         if (idx == 2) {
-          // 正文回合：5 区块（世界 / 角色随正文携带；正文不含记忆区块）。
+          // 正文回合：4 区块（世界 / 记忆随工具维护；正文只带角色状态）。
           // 角色状态按新契约带 ```markdown 围栏（提取时剥离，落库为纯文本）。
           return sse(
             chatFrame(
               content: '## 剧情演绎\n殿前风冷。\n\n## 推荐行动\n递上名帖\n\n'
-                  '## 当前时间\n第二天 辰时\n\n## 世界状态\n- 地点：青云宗主殿\n\n'
+                  '## 当前时间\n第二天 辰时\n\n'
                   '## 角色状态\n```markdown\n## 林远\n- 气血：60\n```',
             ),
           );
         }
-        // 维护回合：正文完成后单独请求，只落本轮记忆条目。
+        // 维护回合：正文完成后单独请求，同一次响应里更新世界状态 + 补记忆条目。
         return sse(
           chatFrame(
             tools: [
+              editWorld('call_w9', '- 地点：青云宗主殿'),
               editHistory('call_9', '- 第1轮｜日期：第二天 辰时｜殿前递帖'),
             ],
           ),
@@ -162,7 +184,7 @@ void main() {
       books: stack.repos.books,
       aiService: ai,
       aiSettingsProvider: ChatCompatibleSettings(),
-      // Lv.1：仅历史工具 + 联网。
+      // Lv.1：世界 + 历史工具 + 联网。
       experimentalSettings: AgentModeSettings(level: AgentModeLevel.lv1),
       retryDelay: Duration.zero,
     );
@@ -184,18 +206,20 @@ void main() {
     expect(
       tools.map((t) => t['name']).toList(),
       [
+        'narrchat_readWorldState',
         'narrchat_readHistory',
+        'narrchat_editWorldState',
         'narrchat_editHistory',
         'narrchat_webSearch',
         'narrchat_webFetchPage',
       ],
-      reason: 'Lv.1 工具集 = 历史一读一写 + 联网两件（顺序稳定）',
+      reason: 'Lv.1 工具集 = 世界 + 历史两读两写 + 联网两件（顺序稳定）',
     );
-    // 世界 / 角色不在 Lv.1 的工具集里。
-    expect(tools.map((t) => t['name']),
-        isNot(contains('narrchat_editWorldState')));
+    // 角色不在 Lv.1 的工具集里（由正文携带）。
     expect(tools.map((t) => t['name']),
         isNot(contains('narrchat_readCharacterState')));
+    expect(tools.map((t) => t['name']),
+        isNot(contains('narrchat_editCharacterState')));
     expect((bodies.first['tools'] as List).first.containsKey('name'), isFalse,
         reason: 'Chat 线路为嵌套 function 形态');
     // 三回合共用同一 system / tools 前缀（服务商上下文缓存依赖此）。
@@ -205,21 +229,33 @@ void main() {
     final system =
         (bodies.first['messages'] as List).first as Map<String, dynamic>;
     expect(system['role'], 'system');
-    expect('${system['content']}', contains('仅输出 5 个二级标题'));
+    expect('${system['content']}', contains('仅输出 4 个二级标题'));
     expect('${system['content']}', contains('narrchat_readHistory'));
+    expect('${system['content']}', contains('narrchat_readWorldState'));
 
     // 调研回合的工具调用在 Chat 通道转为合法会话：assistant 携带 tool_calls、
     // 工具结果以 `role: tool` 回传（出现在正文回合的 messages 里）。
     final storyMessages =
         (bodies[1]['messages'] as List).cast<Map<String, dynamic>>();
-    final assistant = storyMessages.firstWhere(
-      (m) => m['role'] == 'assistant' && m['tool_calls'] != null,
+    final assistantCalls = [
+      for (final m in storyMessages)
+        if (m['role'] == 'assistant' && m['tool_calls'] != null)
+          ...(m['tool_calls'] as List).cast<Map<String, dynamic>>(),
+    ];
+    expect(assistantCalls, hasLength(2), reason: '同一次响应里两个读取器');
+    expect(
+      assistantCalls.map((c) => c['id']),
+      containsAll(['call_w', 'call_r']),
     );
-    expect((assistant['tool_calls'] as List), hasLength(1));
-    expect(((assistant['tool_calls'] as List).first as Map)['id'], 'call_r');
-    final toolMsg = storyMessages.firstWhere((m) => m['role'] == 'tool');
-    expect(toolMsg['tool_call_id'], 'call_r');
-    expect((toolMsg['content'] as String?) ?? '', contains('NARRCHAT_STATE'));
+    final toolMsgs = storyMessages
+        .where((m) => m['role'] == 'tool')
+        .cast<Map<String, dynamic>>()
+        .toList();
+    expect(toolMsgs, hasLength(2));
+    expect(
+      (toolMsgs.first['content'] as String?) ?? '',
+      contains('NARRCHAT_STATE'),
+    );
     // 维护回合是独立请求，且带维护指令。
     final maintenanceMessages =
         (bodies[2]['messages'] as List).cast<Map<String, dynamic>>();
@@ -228,7 +264,7 @@ void main() {
       startsWith('[State-maintenance turn]'),
     );
 
-    // 落库：世界 / 角色 / 时间来自正文文本，历史来自维护工具落地。
+    // 落库：世界 / 记忆来自工具落地；角色 / 时间来自正文文本。
     final round = (await stack.repos.rounds.loadChain('b1'))
         .rounds
         .firstWhere((r) => r.roundIndex == 1);
@@ -243,7 +279,7 @@ void main() {
     expect(provider.rawExchangesFor(round.uuid), hasLength(3));
   });
 
-  test('Agent Lv.1 开 + Chat 协议：预览首帧 = 调研帧（工具只含历史两件 + 联网两件）', () async {
+  test('Agent Lv.1 开 + Chat 协议：预览首帧 = 调研帧（工具含世界 + 历史四件 + 联网）', () async {
     final stack = await TestStack.create();
     addTearDown(stack.dispose);
     await stack.seedBook(uuid: 'b1', title: '测试书');
@@ -273,7 +309,9 @@ void main() {
     expect(
       toolSchemas(body).map((t) => t['name']).toList(),
       [
+        'narrchat_readWorldState',
         'narrchat_readHistory',
+        'narrchat_editWorldState',
         'narrchat_editHistory',
         'narrchat_webSearch',
         'narrchat_webFetchPage',
@@ -297,23 +335,26 @@ void main() {
         bodies.add(body);
         served++;
         if (served == 1) {
-          // 调研回合：读一次历史（只读 → 调研结束）。
-          return sse(chatFrame(tools: [readHistory('call_r')]));
+          // 调研回合：同一回合读世界 + 读历史（全只读 → 调研结束）。
+          return sse(
+            chatFrame(tools: [readWorld('call_w'), readHistory('call_r')]),
+          );
         }
         if (served == 2) {
-          // 正文回合：5 区块。
+          // 正文回合：4 区块。
           return sse(
             chatFrame(
               content: '## 剧情演绎\n正文。\n\n## 推荐行动\nx\n\n'
-                  '## 当前时间\n第一天 午时\n\n## 世界状态\n- 地点：青云宗\n\n'
+                  '## 当前时间\n第一天 午时\n\n'
                   '## 角色状态\n## 林远\n- 气血：100',
             ),
           );
         }
-        // 维护回合：历史条目落地。
+        // 维护回合：同一次响应里更新世界状态 + 落历史条目。
         return sse(
           chatFrame(
             tools: [
+              editWorld('call_w9', '- 地点：青云宗'),
               editHistory('call_m', '- 1 | 第一天 午时 | 入门'),
             ],
           ),

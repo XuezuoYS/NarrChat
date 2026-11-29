@@ -179,7 +179,7 @@ void main() {
     expect(find.text('Agent Lv.1'), findsWidgets);
     expect(find.text('Agent Lv.2'), findsNothing);
     expect(find.text('使用传统 Chat 方式'), findsOneWidget);
-    expect(find.text('记忆总结部分将由 Agent 托管'), findsOneWidget);
+    expect(find.text('世界状态与记忆总结将由 Agent 托管'), findsOneWidget);
 
     // 选择 Lv.1 → Provider 乐观更新（界面即时生效）。
     await tester.tap(find.text('Agent Lv.1').last);

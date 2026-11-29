@@ -20,9 +20,10 @@ enum AssistantHistoryShape {
   /// （便于控制上下文篇幅）。
   chat,
 
-  /// Agent Lv.1：最新一轮为 **5 区块**（排除 `## 记忆总结`），更早轮次只带
-  /// 剧情正文；历史（记忆总结）改由 `narrchat_readHistory` 工具提供。
-  chatWithoutMemory,
+  /// Agent Lv.1：最新一轮为 **4 区块**（剧情 / 推荐行动 / 当前时间 / 角色状态），
+  /// 更早轮次只带剧情正文；世界状态与历史（记忆总结）改由 `narrchat_read*`
+  /// 工具提供（历史里出现这两块会被模型照抄）。
+  agentBodyWithCharacter,
 
   /// 完整 Agent（Lv.2）：**每一轮**都只带正文三小节（剧情 / 行动 / 时间），
   /// 状态三栏一律由 `narrchat_read*` 工具提供。
@@ -75,8 +76,8 @@ List<Map<String, dynamic>> buildHistoryMessages(
 
 /// 单轮 assistant 消息正文（按 [AssistantHistoryShape] 拼合）：
 /// - [AssistantHistoryShape.agentStoryOnly]：正文三个小节；
-/// - [AssistantHistoryShape.chatWithoutMemory]：**最新一轮**给出 5 区块
-///   （排除记忆总结），更早轮次仅正文；
+/// - [AssistantHistoryShape.agentBodyWithCharacter]：**最新一轮**给出 4 区块
+///   （剧情 / 行动 / 时间 / 角色状态），更早轮次仅正文；
 /// - [AssistantHistoryShape.chat]：最新一轮完整 6 区块，更早轮次仅正文；
 ///
 /// 整轮全空时保留「（无正文）」占位（避免发送空 assistant 消息）。
@@ -107,8 +108,8 @@ String _assistantContent(
     recommendedAction: r.recommendedAction,
   );
   if (parsed.isEmpty) return '（无正文）';
-  return shape == AssistantHistoryShape.chatWithoutMemory
-      ? AiResponseParser.serializeChatWithoutMemory(parsed)
+  return shape == AssistantHistoryShape.agentBodyWithCharacter
+      ? AiResponseParser.serializeAgentBodyWithCharacter(parsed)
       : AiResponseParser.serialize(parsed);
 }
 

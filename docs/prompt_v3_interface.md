@@ -179,7 +179,8 @@ const PromptInterface promptInterface = PromptV3();
 `prompt_v3_tools.dart` 的 `listPromptTools` 是唯一实现：
 
 - 状态工具：按档位栏目现构（`buildStateTools(workingCopy, sections)`），绑定本轮工作副本；
-  Lv.1 只注册历史一读一写，世界 / 角色两对是保留框架（`toolSections` 里不出现就不构造）；
+  Lv.1 注册**世界 + 历史**两读两写；角色两对是保留框架（`toolSections` 里不出现就不构造）；
+  注册顺序固定为「全部读取器在前、编辑器在后」，`promptToolNames` 与它逐项一致；
 - 联网工具：`useSearch` 时叠加（搜索 → 打开页，`buildDefaultAgentTools`），替身优先；
 - **顺序固定**（状态工具在前、联网在后），任何变化都会改动请求前缀、使服务商上下文缓存失效；
 - 工具定义（名字 / schema / description / 参数说明）沿用同一套口径，英文只保留工具名 /
@@ -252,7 +253,8 @@ const PromptInterface promptInterface = PromptV3();
 | `lib/services/prompt_text_format.dart` | 拼装用的三个纯函数（多行保留 / 单行折叠 / 段间空行） |
 | `lib/services/wire_messages.dart` | 报文侧消息组装：历史 messages + 图片 content（历史跟随报文） |
 | `lib/services/agent/agent_default_tools.dart` | 联网工具公共工厂 |
-| `lib/services/agent/state/state_tools.dart` | 六个状态工具（Lv.1 只注册历史一读一写，其余是保留框架） |
+| `lib/services/agent/state/state_tools.dart` | 六个状态工具（Lv.1 注册世界 / 历史四件，角色两件是保留框架） |
+| `lib/services/agent/state/state_edit_rules.dart` | 状态编辑器的文本编辑规则单一真源（世界 / 历史共用） |
 | `lib/services/agent/web_tool_names.dart` | 两个联网工具名（纯 Dart，文案层引用它） |
 | `docs/prompt_v3_system.md` | system 设计（8 模块模板，system 文案的评审真源） |
 | `docs/mods.md` | Mod 设计（七列 / 七个注入位 / 导出格式 / 3.0 兼容口径） |

@@ -134,12 +134,17 @@ void main() {
     expect(ai.streams, [false]);
     expect(provider.showTimeline, isTrue);
 
-    // 第 1 回合（调研）：思考 + 读历史，无正文。
+    // 第 1 回合（调研）：思考 + 读世界 / 读历史，无正文。
     gates[0].complete(
       AiCallResult(
         content: '',
-        reasoningContent: '需要先读取历史。',
+        reasoningContent: '需要先读取世界与历史。',
         toolCalls: const [
+          AiToolCall(
+            id: 'fc_w',
+            name: 'narrchat_readWorldState',
+            arguments: {},
+          ),
           AiToolCall(
             id: 'fc_1',
             name: 'narrchat_readHistory',
@@ -159,15 +164,16 @@ void main() {
         .where((e) => e.type == AgentEventType.thinking)
         .toList();
     expect(firstThinking, hasLength(1));
-    expect(firstThinking.single.content, '需要先读取历史。');
+    expect(firstThinking.single.content, '需要先读取世界与历史。');
+    expect(find.textContaining('Tool · narrchat_readWorldState'), findsWidgets);
     expect(find.textContaining('Tool · narrchat_readHistory'), findsWidgets);
     expect(provider.streamingContent, isEmpty, reason: '正文回合尚未返回');
 
-    // 第 2 回合（正文）：标题帧正文（世界 / 角色 / 时间随正文携带）。
+    // 第 2 回合（正文）：4 区块正文（世界 / 记忆随工具维护）。
     gates[1].complete(
       const AiCallResult(
         content: '## 剧情演绎\n非流式正文\n\n## 推荐行动\n行动\n\n'
-            '## 当前时间\n第一天 午时\n\n## 世界状态\n- 地点：青云宗\n\n'
+            '## 当前时间\n第一天 午时\n\n'
             '## 角色状态\n# 主角\n## 林远\n- 气血：80',
         reasoningContent: '根据调研结果写正文。',
         promptTokens: 2,
@@ -186,12 +192,21 @@ void main() {
     expect(thinking.last.content, '根据调研结果写正文。');
     expect(provider.streamingContent, contains('非流式正文'));
 
-    // 第 3 回合（维护）：只追加记忆条目，文本不进入正文。
+    // 第 3 回合（维护）：同一次响应里更新世界状态 + 追加记忆条目，文本不进入正文。
     gates[2].complete(
       const AiCallResult(
         content: '',
-        reasoningContent: '根据正文补本轮记忆。',
+        reasoningContent: '根据正文补世界状态与本轮记忆。',
         toolCalls: [
+          AiToolCall(
+            id: 'fc_2',
+            name: 'narrchat_editWorldState',
+            arguments: {
+              'edits': [
+                {'op': 'append', 'newLine': '- 地点：青云宗'},
+              ],
+            },
+          ),
           AiToolCall(
             id: 'fc_3',
             name: 'narrchat_editHistory',
@@ -214,7 +229,7 @@ void main() {
     expect(await future, isTrue);
     await waitSendDone(tester, provider);
 
-    // 正文按正文回合落库，未被思考文本污染；记忆由维护回合追加。
+    // 正文按正文回合落库，未被思考文本污染；世界 / 记忆由维护回合落地。
     final round = provider.rounds.firstWhere((r) => r.roundIndex == 1);
     expect(round.aiNarrative, contains('非流式正文'));
     expect(round.aiNarrative, isNot(contains('根据调研结果写正文')));

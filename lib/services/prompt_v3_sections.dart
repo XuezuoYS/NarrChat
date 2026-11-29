@@ -20,6 +20,7 @@ import '../models/book.dart';
 import '../models/mod.dart';
 import '../models/role_category.dart';
 import '../utils/memory_entry_format.dart';
+import 'agent/state/state_edit_rules.dart';
 import 'agent/state/state_tool_names.dart';
 import 'agent/web_tool_names.dart';
 import 'prompt_text.dart';
@@ -151,28 +152,36 @@ class PromptV3Sections {
   }
 
   /// `# 状态工具契约：`（仅 Agent 档位；Chat 连标题一起删）。
-  static const String stateToolContract =
-      '# 状态工具契约：\n'
-      '\n'
-      '- 读取每轮仅执行一次：在第一步·调研阶段读取记忆。'
-      '该次读取结果即为后续唯一正确的锚点来源（撰写正文不会改变状态）；'
-      '第二步·维护阶段对「已提供过全文的栏目」的重复读取将被拒绝，'
-      '未读取过的栏目仍允许读取。\n'
-      '- 修改状态按原文锚点替换，而非行号定位：`before` 必须从**该栏目**读取器的'
-      '结果中逐字复制（可跨多行，以换行连接）；未找到时返回错误并回传该栏目当前'
-      '全文以重新锚定；匹配到多处时同样返回错误并列出位置。\n'
-      '- 单次调用仅修改自身栏目；`edits` 可包含多条 `op`，每一条对应一处改动；'
-      '按顺序应用，**要么全部成功、要么整栏不提交**：\n'
-      '  - `append`：在栏目末尾追加（记忆条目固定使用该操作）；\n'
-      '  - `set`：将 `before` 对应内容替换为 `newLine`；\n'
-      '  - `insertAfter`：在 `before` 之后插入；\n'
-      '  - `delete`：删除 `before`；\n'
-      '  - `noChange`：仅在确无变化时使用，且**必须填写非空的 `reason`**；'
-      '该操作为最后手段，历史栏不接受；\n'
-      '  - `reset`：整栏重写，仅用于空栏目或明确重排。\n'
-      '- 状态编辑仅允许在第二步·维护阶段执行；第一步调用历史编辑器将被拒绝。\n'
-      '- 历史栏修改完成后，必须**恰好**包含一条本轮（轮次 = `{轮次}`）条目。\n'
-      '- 当前时间不设工具：该值位于正文的 `## 当前时间` 小节，由应用从正文中提取。';
+  ///
+  /// **所有 Agent 档位共用本模块**（当前只有 Lv.1）：规则里的「同一回合可发多个
+  /// 工具调用」因此天然覆盖「无论级别」；具体有哪些栏目由档位档案
+  /// （`AgentModeProfile.toolSections`）决定，本模块只写通用纪律。
+  /// `op` 语义从 [stateEditContractOpLines] 渲染，与世界 / 历史两个编辑器的
+  /// `description` 同源（单一真源 = `state_edit_rules.dart`）。
+  static String stateToolContract() {
+    final opLines = stateEditContractOpLines().join('\n');
+    return '# 状态工具契约：\n'
+        '\n'
+        '- 读取每轮仅执行一次：在第一步·调研阶段读取**世界状态与记忆总结**'
+        '（在同一回合里一次发出两个读取调用）。该次读取结果即为后续唯一正确的'
+        '锚点来源（撰写正文不会改变状态）；第二步·维护阶段对「已提供过全文的'
+        '栏目」的重复读取将被拒绝，未读取过的栏目仍允许读取。\n'
+        '- **同一回合可发多个工具调用**：需要读取或修改多个栏目时，把对应的工具'
+        '调用在**同一次响应**里一起发出（同一响应可包含多个 `function_call`），'
+        '不要拆成多个回合逐个调用；维护阶段应把世界状态与记忆总结的编辑一次提交。\n'
+        '- 修改状态按原文锚点替换，而非行号定位：`before` 必须从**该栏目**读取器的'
+        '结果中逐字复制（可跨多行，以换行连接）；未找到时返回错误并回传该栏目当前'
+        '全文以重新锚定；匹配到多处时同样返回错误并列出位置。\n'
+        '- 单次调用仅修改自身栏目；`edits` 可包含多条 `op`，每一条对应一处改动；'
+        '按顺序应用，**要么全部成功、要么整栏不提交**：\n'
+        '$opLines\n'
+        '- 状态编辑仅允许在第二步·维护阶段执行；第一步调用任一状态编辑器将被拒绝。\n'
+        '- 世界状态与历史（记忆总结）均由工具维护：正文**不得**输出 '
+        '`## $worldStateSection` / `## $memorySection`；历史栏修改完成后必须'
+        '**恰好**包含一条本轮（轮次 = `{轮次}`）条目；世界状态须按正文情节更新'
+        '实际变化的行，确无变化时才用 `noChange` 并填写非空 `reason`。\n'
+        '- 当前时间不设工具：该值位于正文的 `## 当前时间` 小节，由应用从正文中提取。';
+  }
 
   /// `{system_accord}`：按固定顺序拼 7~8 个子模块。
   static String accord(PromptMode mode, int memorySummaryRounds) {
@@ -184,13 +193,13 @@ class PromptV3Sections {
       memoryEntryFormat(),
       memoryMergePolicy(memorySummaryRounds),
       outputSectionContract(mode),
-      if (mode != PromptMode.chat) stateToolContract,
+      if (mode != PromptMode.chat) stateToolContract(),
     ];
     return blocks.join('\n\n');
   }
 
   // ---------------------------------------------------------------------------
-  // 输出区块（6 个二级标题；Lv.1 = 去掉 `## 记忆总结`）
+  // 输出区块（Chat = 6 个二级标题；Agent Lv.1 = 去掉两个工具维护的标题）
   // ---------------------------------------------------------------------------
 
   /// 正文区块全集（6 个二级标题，顺序固定）。
@@ -203,8 +212,22 @@ class PromptV3Sections {
     '记忆总结',
   ];
 
+  /// 世界状态区块名（Agent 由工具维护，正文里禁止出现）。
+  static const String worldStateSection = '世界状态';
+
   /// 记忆总结区块名（Agent 由工具维护，正文里禁止出现）。
   static const String memorySection = '记忆总结';
+
+  /// Agent 档位的**正文区块**：`sectionOrder` 去掉两个由工具维护的标题
+  /// （世界状态 / 记忆总结）。角色状态仍由正文携带，故留在正文里。
+  ///
+  /// 与 `AgentModeProfile.bannedStoryHeadings` 的一致性由测试用集合比对锁住。
+  static const List<String> agentBodySectionOrder = [
+    '剧情演绎',
+    '推荐行动',
+    '当前时间',
+    '角色状态',
+  ];
 
   /// 区块标题链：`` `## 剧情演绎` → `## 推荐行动` → … ``。
   static String sectionChain(Iterable<String> names) =>
@@ -234,20 +257,24 @@ class PromptV3Sections {
 
   static String _agentSectionContract() => '本轮采用 Agent 模式，分为先后两步，不得跳步：\n'
       '\n'
-      '- 第一步·调研与正文：先调用 `$kReadHistoryToolName` **一次**——'
-      '以往轮次的记忆仅有这一个来源（历史消息中不含记忆区块）；'
+      '- 第一步·调研与正文：在**同一回合里一次性调用** '
+      '`$kReadWorldStateToolName` 与 `$kReadHistoryToolName` **各一次**——'
+      '以往轮次的世界状态与记忆仅有这两个来源（历史消息中不含这两个区块）；'
       '如需现实资料，应在本步联网检索（搜索 → 打开页面读取正文，可多步）。'
-      '调研结束后**立即**撰写正文：仅输出 5 个二级标题 '
-      '${sectionChain(sectionOrder.take(5))}；'
+      '调研结束后**立即**撰写正文：仅输出 4 个二级标题 '
+      '${sectionChain(agentBodySectionOrder)}；'
       '`## 当前时间` 填写本轮**结束**时的剧情内时间，时间格式沿用历史。'
-      '正文中**禁止**出现 `## $memorySection`，**禁止**调用历史编辑器'
-      '（记忆维护留至第二步）；**禁止**复述历史、工具结果或本指令。\n'
+      '正文中**禁止**出现 `## $worldStateSection` 与 `## $memorySection`，'
+      '**禁止**调用任一状态编辑器（状态维护留至第二步）；'
+      '**禁止**复述历史、工具结果或本指令。\n'
       '- 第二步·状态维护：正文完成后，应用将**另行发起一次请求**。'
-      '该步仅维护记忆总结：根据正文的 `## 当前时间`，使用 '
-      '`$kEditHistoryToolName` 的 `op=append` 追加**恰好一条**本轮记忆条目'
+      '该步**在同一响应里一次性发出两个编辑调用**，同时维护**世界状态与记忆总结**：'
+      '用 `$kEditWorldStateToolName` 按正文情节更新世界状态中实际变化的行'
+      '（确无变化才用 `op=noChange` 并附 `reason`），'
+      '用 `$kEditHistoryToolName` 的 `op=append` 追加**恰好一条**本轮记忆条目'
       '（`{轮次}` 为本轮轮号裸数字，`{时间}` 为正文的 `## 当前时间`）；'
       '如需合并，按指令补充 `op=set`。'
-      '第二步不得修改正文、世界状态、角色状态或当前时间，也不得联网。';
+      '第二步不得修改正文、角色状态或当前时间，也不得联网。';
 
   // ---------------------------------------------------------------------------
   // 3. extra（Mod 通用约束；唯一带程序标题的注入位）
@@ -367,6 +394,8 @@ class PromptV3Sections {
   ///
   /// 键是工具名（真源见 `state_tool_names.dart` 与联网工具常量）。
   static const Map<String, String> toolGuideLines = {
+    kReadWorldStateToolName: '读取以往轮次的世界状态；本回合读取一次即可，读取结果即为该栏目的锚点来源。',
+    kEditWorldStateToolName: '按锚点修改世界状态；仅限维护回合使用。',
     kReadHistoryToolName: '读取以往轮次的记忆总结；本回合读取一次即可，读取结果即为该栏目的锚点来源。',
     kEditHistoryToolName: '按锚点修改记忆总结；仅限维护回合使用。',
     kWebSearchToolName: '执行联网搜索，返回标题、链接与摘要；摘要不得作为正文内容使用。',

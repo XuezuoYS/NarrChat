@@ -151,17 +151,27 @@ void main() {
       expect(accord, contains('档位 0（关闭）'));
     });
 
-    test('Agent：多一个状态工具契约（历史一读一写）', () {
+    test('Agent：多一个状态工具契约（世界 + 历史两读两写 + 批处理建议）', () {
       final accord = sectionsOf(requestOf(mode: PromptMode.agentLv1))['accord']!;
       expect(accord, contains('- 当前请求协议：Agent。'));
       expect(accord, contains('# 状态工具契约：'));
+      expect(accord, contains('narrchat_readWorldState'));
+      expect(accord, contains('narrchat_editWorldState'));
       expect(accord, contains('narrchat_readHistory'));
       expect(accord, contains('narrchat_editHistory'));
-      expect(accord, isNot(contains('narrchat_readWorldState')));
-      // 输出区块契约：Agent 5 区块（无记忆总结的标题链）。
+      // 角色工具仍不注册（正文携带）。
+      expect(accord, isNot(contains('narrchat_readCharacterState')));
+      expect(accord, isNot(contains('narrchat_editCharacterState')));
+      // 批处理建议写在所有 Agent 档位共用的契约块里。
+      expect(accord, contains('同一回合可发多个工具调用'));
+      expect(accord, contains('同一次响应'));
+      // 输出区块契约：Agent 4 区块（无世界 / 记忆标题）。
       final contract = accord.substring(accord.indexOf('# 输出区块契约：'));
       expect(contract, contains('本轮采用 Agent 模式，分为先后两步，不得跳步'));
+      expect(contract, contains('仅输出 4 个二级标题'));
       expect(contract, isNot(contains('→ `## 记忆总结`')));
+      expect(contract, isNot(contains('→ `## 世界状态`')));
+      expect(contract, contains('→ `## 角色状态`'));
     });
 
     test('记忆合并档位随本书设置（0 / 5 / 10）', () {

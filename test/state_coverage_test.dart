@@ -201,21 +201,35 @@ void main() {
     );
   });
 
-  test('档位范围：Lv.1 只判定历史栏目（世界 / 角色由正文携带）', () {
+  test('档位范围：Lv.1 判定世界 + 历史（角色由正文携带）', () {
     final c = copy();
     final gaps = inspectState(
       copy: c,
       story: '林远握紧了剑，沈清侧目。',
-      sections: const [AgentStateSection.memorySummary],
+      sections: const [
+        AgentStateSection.worldState,
+        AgentStateSection.memorySummary,
+      ],
       checkLazy: false,
     );
-    // 只有历史缺口：世界 / 角色未触及不报，角色懒修改检查关闭后也不报。
-    expect(kinds(gaps), [StateGapKind.sectionUntouched]);
-    expect(sectionsOf(gaps, StateGapKind.sectionUntouched),
-        {AgentStateSection.memorySummary});
-    expect(gaps.single.uiText, '记忆总结本轮未更新');
+    // 世界与历史两栏都未触及 → 两条缺口；角色不报，懒修改检查关闭后也不报。
+    expect(kinds(gaps), [
+      StateGapKind.sectionUntouched,
+      StateGapKind.sectionUntouched,
+    ]);
+    expect(sectionsOf(gaps, StateGapKind.sectionUntouched), {
+      AgentStateSection.worldState,
+      AgentStateSection.memorySummary,
+    });
+    expect(gaps.first.uiText, '世界状态本轮未更新');
+    expect(gaps.last.uiText, '记忆总结本轮未更新');
+    // 世界缺口的指令点名世界编辑器。
+    expect(gaps.first.modelText, contains('narrchat_editWorldState'));
 
-    // 历史补齐后无缺口（世界 / 角色仍未触及也不影响）。
+    // 世界声明无变化 + 历史补齐 → 无缺口（角色仍未触及也不影响）。
+    c.applyEdits(AgentStateSection.worldState, [
+      const AgentLineEdit(op: 'noChange', reason: '本轮未改变世界设定'),
+    ]);
     c.applyEdits(AgentStateSection.memorySummary, [
       const AgentLineEdit(
         op: 'append',
@@ -226,7 +240,10 @@ void main() {
       inspectState(
         copy: c,
         story: '林远赴主峰。',
-        sections: const [AgentStateSection.memorySummary],
+        sections: const [
+          AgentStateSection.worldState,
+          AgentStateSection.memorySummary,
+        ],
         checkLazy: false,
       ),
       isEmpty,

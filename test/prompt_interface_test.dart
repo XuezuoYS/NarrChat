@@ -157,7 +157,7 @@ void main() {
       }
     });
 
-    test('模式差异：Chat 6 区块 / Agent 5 区块；工具契约与工具指南只跟注册走', () {
+    test('模式差异：Chat 6 区块 / Agent 4 区块；工具契约与工具指南只跟注册走', () {
       final chat = promptInterface.system(
         requestOf(
           PromptMode.chat,
@@ -168,7 +168,9 @@ void main() {
         requestOf(
           PromptMode.agentLv1,
           toolNames: const [
+            'narrchat_readWorldState',
             'narrchat_readHistory',
+            'narrchat_editWorldState',
             'narrchat_editHistory',
             'narrchat_webSearch',
             'narrchat_webFetchPage',
@@ -180,11 +182,16 @@ void main() {
       expect(agent, contains('- 当前请求协议：Agent。'));
       expect(chat, isNot(contains('# 状态工具契约：')));
       expect(agent, contains('# 状态工具契约：'));
+      expect(agent, contains('narrchat_readWorldState'));
       expect(agent, contains('narrchat_readHistory'));
+      // 批处理建议属于 Agent 专属契约（「无论级别」），Chat 不出现。
+      expect(chat, isNot(contains('同一回合可发多个工具调用')));
+      expect(agent, contains('同一回合可发多个工具调用'));
 
       // 工具指南只按本轮注册的工具现生成：Chat 只有联网两条。
       expect(chat, isNot(contains('- `narrchat_readHistory`：')));
       expect(chat, contains('- `narrchat_webSearch`：'));
+      expect(agent, contains('- `narrchat_editWorldState`：'));
       expect(agent, contains('- `narrchat_editHistory`：'));
     });
 
@@ -309,12 +316,14 @@ void main() {
   });
 
   group('v3 · 工具集与 toolNames', () {
-    test('工具路由：Lv.1 历史两件 + Chat 联网两件；六工具框架仍可组装', () {
+    test('工具路由：Lv.1 世界 + 历史四件 + Chat 联网两件；六工具框架仍可组装', () {
       final lv1 = promptInterface.tools(
         AgentToolsRequest(level: AgentModeLevel.lv1, workingCopy: copyOf()),
       );
       expect([for (final t in lv1) t.name], [
+        kReadWorldStateToolName,
         kReadHistoryToolName,
+        kEditWorldStateToolName,
         kEditHistoryToolName,
       ]);
       expect(
@@ -354,7 +363,9 @@ void main() {
         fetchPage: fetch,
       ));
       expect([for (final t in tools) t.name], [
+        kReadWorldStateToolName,
         kReadHistoryToolName,
+        kEditWorldStateToolName,
         kEditHistoryToolName,
         kWebSearchToolName,
         kWebFetchPageToolName,
@@ -411,7 +422,12 @@ void main() {
       final system = promptInterface.system(
         requestOf(
           PromptMode.agentLv1,
-          toolNames: const ['narrchat_readHistory', 'narrchat_editHistory'],
+          toolNames: const [
+            kReadWorldStateToolName,
+            kReadHistoryToolName,
+            kEditWorldStateToolName,
+            kEditHistoryToolName,
+          ],
         ),
       );
       final prepare = promptInterface.stagePrepare(const AgentStageRequest());
@@ -420,9 +436,16 @@ void main() {
       for (final text in [prepare, story, state]) {
         expect(text, isNotEmpty);
       }
+      expect(system, contains(kReadWorldStateToolName));
       expect(system, contains(kReadHistoryToolName));
-      expect(prepare, contains(kReadHistoryToolName));
-      expect(story, contains('5 个二级标题'));
+      expect(system, contains(kEditWorldStateToolName));
+      expect(system, contains(kEditHistoryToolName));
+      // 「无论级别」的批处理建议：Agent 契约块与两个回合指令各说一次。
+      expect(system, contains('同一回合可发多个工具调用'));
+      expect(prepare, contains('同一回合里一次性调用'));
+      expect(state, contains('一次性发出两个编辑调用'));
+      expect(story, contains('4 个二级标题'));
+      expect(state, contains(kEditWorldStateToolName));
       expect(state, contains(kEditHistoryToolName));
     });
   });

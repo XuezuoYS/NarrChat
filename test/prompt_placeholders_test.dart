@@ -60,7 +60,7 @@ void main() {
       PromptV3Sections.memoryMergePolicy(0),
       PromptV3Sections.memoryMergePolicy(5),
       PromptV3Sections.memoryMergePolicy(10),
-      PromptV3Sections.stateToolContract,
+      PromptV3Sections.stateToolContract(),
       PromptV3Sections.styleReferenceLead,
       PromptV3Sections.writingRequirementsTitle,
       PromptV3Sections.styleToneClosing,

@@ -27,7 +27,8 @@ enum PromptMode {
   /// 聊天模式：6 个二级标题区块（剧情演绎 → … → 记忆总结）。
   chat,
 
-  /// Agent **Lv.1**：5 个区块（排除 `## 记忆总结`）+ 历史工具契约。
+  /// Agent **Lv.1**：4 个区块（排除 `## 世界状态` / `## 记忆总结`）+
+  /// 世界 / 历史工具契约。
   agentLv1,
 }
 
@@ -163,12 +164,12 @@ abstract interface class UserPromptSource {
 /// 返回该回合 `role: user` 消息的正文（调用方包成消息条目）。各阶段回合指令是
 /// 「同一轮内追加的指令」，不属于 system / 用户输入本身。
 abstract interface class StageDirectiveSource {
-  /// 调研回合：读史一次 + 按需联网；不写记忆 / 正文，文本零输出。
+  /// 调研回合：世界与记忆各读一次 + 按需联网；不写状态 / 正文，文本零输出。
   String stagePrepare(AgentStageRequest request);
 
-  /// 正文回合：调研结束后直接写 5 区块正文；记忆留到维护步。
+  /// 正文回合：调研结束后直接写 4 区块正文；状态维护留到维护步。
   String stageStory(AgentStageRequest request);
 
-  /// 维护 / 修复回合：只维护记忆总结（当前只有历史栏目）。
+  /// 维护 / 修复回合：维护世界状态与记忆总结（同一次响应两个编辑调用）。
   String stageState(AgentStageRequest request);
 }

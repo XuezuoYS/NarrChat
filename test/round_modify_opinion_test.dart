@@ -293,7 +293,7 @@ void main() {
           callArgs(id, {'edits': edits}),
         ];
 
-    test('Lv.1 修改第 3 轮：调研读到的历史 = 上一轮；记忆条目按第 3 轮落地、正文 5 区块落该轮', () async {
+    test('Lv.1 修改第 3 轮：调研读到上一轮历史；世界 / 记忆按第 3 轮工具落地、正文 4 区块落该轮', () async {
       final stack = await TestStack.create();
       await stack.seedBook(uuid: book.uuid, title: book.title, historyRounds: book.historyRounds);
       await seed(stack, 'b1', const [
@@ -331,26 +331,31 @@ void main() {
         client: MockClient((request) async {
           bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
           switch (bodies.length) {
-            // 帧 1 = 调研：读史一次（返回值 = 上一轮 = 第 2 轮的记忆）。
+            // 帧 1 = 调研：同回合读世界 + 读史（返回值 = 上一轮 = 第 2 轮）。
             case 1:
               return sse([
+                callAdded('w1', 'narrchat_readWorldState'),
+                callArgs('w1', {'round': 3}),
                 callAdded('r1', 'narrchat_readHistory'),
                 callArgs('r1', {'round': 3}),
                 completed('resp_r'),
                 '',
               ]);
-            // 帧 2 = 正文：Lv.1 的 5 区块（世界 / 角色 / 时间随正文携带）。
+            // 帧 2 = 正文：Lv.1 的 4 区块（角色 / 时间随正文携带）。
             case 2:
               return sse([
                 textDelta('## 剧情演绎\n重写后的正文。\n\n## 推荐行动\n继续赶路\n\n'
-                    '## 当前时间\n第三天 午时\n\n## 世界状态\n- 地点：大殿\n\n'
+                    '## 当前时间\n第三天 午时\n\n'
                     '## 角色状态\n# 主角\n## 林远\n- 气血：70'),
                 completed('resp_s'),
                 '',
               ]);
-            // 帧 3 = 维护：单独请求，只落被重写轮（第 3 轮）的记忆条目。
+            // 帧 3 = 维护：单独请求，同次响应更新世界状态 + 落被重写轮（第 3 轮）条目。
             default:
               return sse([
+                ...editLines('w1', AgentStateSection.worldState, [
+                  {'op': 'append', 'newLine': '- 地点：大殿'},
+                ]),
                 ...editLines('h1', AgentStateSection.memorySummary, [
                   {'op': 'append', 'newLine': '- 3 | 第三天 午时 | 重写后的事件。'},
                 ]),
@@ -388,12 +393,16 @@ void main() {
       expect(first, contains('加大冲突'));
 
       // 调研帧拿到的 <memorySummary> = 上一轮（第 2 轮）的内容。
-      final outputs = [
-        for (final item in (bodies[1]['input'] as List).cast<Map<String, dynamic>>())
-          if (item['type'] == 'function_call_output') '${item['output']}',
-      ];
-      expect(outputs.single, contains('- 2 | 第二天 | 事件二。'));
-      expect(outputs.single, isNot(contains('- 3 |')));
+      final outputs = {
+        for (final item
+            in (bodies[1]['input'] as List).cast<Map<String, dynamic>>())
+          if (item['type'] == 'function_call_output')
+            '${item['call_id']}': '${item['output']}',
+      };
+      expect(outputs['r1'], contains('- 2 | 第二天 | 事件二。'));
+      expect(outputs['r1'], isNot(contains('- 3 |')));
+      expect(outputs['w1'], contains('<worldState'), reason: '调研同回合也读世界');
+      expect(outputs['w1'], isNot(contains('<memorySummary')));
 
       final updated = roundOf(provider, 3);
       expect(updated.roundIndex, 3);

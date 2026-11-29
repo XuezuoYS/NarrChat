@@ -123,14 +123,18 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
           '（${PromptV3Sections.sectionChain(PromptV3Sections.sectionOrder)}），'
           '自 `## 剧情演绎` 开始；`## 记忆总结` 须按「记忆条目格式」逐轮逐条目复述，'
           '不得缺轮。不得复述指令、不得解释、不得输出区块以外的内容。'
-      : '现在开始，按两步执行：第一步先调用 `$kReadHistoryToolName` 一次'
-          '（如需现实资料则联网）。调研结束后立即在思考通道确定大纲并撰写正文，'
-          '仅输出 5 个二级标题：'
-          '${PromptV3Sections.sectionChain(PromptV3Sections.sectionOrder.take(5))}；'
+      : '现在开始，按两步执行：第一步在**同一回合里一次性调用** '
+          '`$kReadWorldStateToolName` 与 `$kReadHistoryToolName` 各一次'
+          '（如需现实资料则同批联网）。调研结束后立即在思考通道确定大纲并撰写正文，'
+          '仅输出 4 个二级标题：'
+          '${PromptV3Sections.sectionChain(PromptV3Sections.agentBodySectionOrder)}；'
           '`## 当前时间` 填写本轮结束时的剧情内时间，格式沿用历史。'
-          '第一步禁止输出 `## ${PromptV3Sections.memorySection}`，禁止调用历史编辑器。'
-          '第二步由应用单独发起：仅根据正文的 `## 当前时间` 使用 '
-          '`$kEditHistoryToolName` 追加本轮记忆条目，不得修改正文、世界、角色或时间。'
+          '第一步禁止输出 `## ${PromptV3Sections.worldStateSection}` 与 '
+          '`## ${PromptV3Sections.memorySection}`，禁止调用任一状态编辑器。'
+          '第二步由应用单独发起：**在同一响应里一次性发出两个编辑调用**，'
+          '用 `$kEditWorldStateToolName` 更新世界状态、用 '
+          '`$kEditHistoryToolName` 追加本轮记忆条目，'
+          '不得修改正文、角色状态或时间。'
           '禁止复述历史与工具结果，禁止复述本指令。';
 
   /// Chat 的本轮记忆合并指令（用户消息，后置词之后；无动作 → 空列表）。
@@ -157,40 +161,46 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
   // Agent 回合指令（system 与工具集各回合逐字相同，只有尾巴不同）
   // ---------------------------------------------------------------------------
 
-  /// 调研回合：读史一次 + 按需联网；不写记忆 / 正文，文本通道零输出。
+  /// 调研回合：两栏各读一次 + 按需联网；不写状态 / 正文，文本通道零输出。
   static const String stagePrepareText =
-      '【调研回合】本回合仅执行调研：先调用 `$kReadHistoryToolName` **一次**'
-      '（以往轮次的记忆仅有这一个来源）；如需现实资料，须联网检索或打开页面读取正文'
-      '（可多步），并确定在本回合一并发起。**不得在文本通道输出任何内容**：'
-      '进度汇报、「准备完成」等一律不得输出，本回合的文本不会被采纳。'
-      '历史读取完成且调研充分后停止调用工具；应用将立即发起正文回合，'
-      '由你直接撰写正文（记忆维护留至第二步）。';
+      '【调研回合】本回合仅执行调研：在**同一回合里一次性调用** '
+      '`$kReadWorldStateToolName` 与 `$kReadHistoryToolName` **各一次**'
+      '（以往轮次的世界状态与记忆仅有这两个来源）；如需现实资料，须在本回合联网'
+      '检索或打开页面读取正文（可多步，搜索与打开页面可同批发出）。'
+      '**不得在文本通道输出任何内容**：进度汇报、「准备完成」等一律不得输出，'
+      '本回合的文本不会被采纳。两栏读取完成且调研充分后停止调用工具；'
+      '应用将立即发起正文回合，由你直接撰写正文（状态维护留至第二步）。';
 
-  /// 正文回合（唯一上屏步）：调研结束后立刻写 5 区块正文。
+  /// 正文回合（唯一上屏步）：调研结束后立刻写 4 区块正文。
   static String get stageStoryText =>
       '【正文回合】调研已结束，现按调研结果、本轮输入与本书设定 / 文笔参考撰写正文：'
-      '先在思考通道确定大纲，仅输出 5 个二级标题'
-      '（${PromptV3Sections.sectionChain(PromptV3Sections.sectionOrder.take(5))}）；'
+      '先在思考通道确定大纲，仅输出 4 个二级标题'
+      '（${PromptV3Sections.sectionChain(PromptV3Sections.agentBodySectionOrder)}）；'
       '`## 当前时间` 填写本轮**结束**时的剧情内时间，格式沿用历史。'
-      '第一步**禁止**写 `## ${PromptV3Sections.memorySection}`，禁止调用历史编辑器'
-      '（记忆维护留至第二步）。禁止复述历史、工具结果与本指令。';
+      '第一步**禁止**写 `## ${PromptV3Sections.worldStateSection}` 与 '
+      '`## ${PromptV3Sections.memorySection}`，禁止调用任一状态编辑器'
+      '（状态维护留至第二步）。禁止复述历史、工具结果与本指令。';
 
   /// 维护回合指令头（主回合 = 首回合；修复回合只按清单补缺口）。
   static const String stateHeadMain =
-      '[State-maintenance turn] 正文已完成，现进入第二步：**仅维护记忆总结**。'
-      '根据正文中的 `## 当前时间`，调用一次 `$kEditHistoryToolName` 的 `op=append`，'
-      '追加**恰好一条**本轮记忆条目（`{轮次}` 为本轮轮号裸数字，'
-      '`{时间}` 为正文的 `## 当前时间`）。历史栏不接受 `op=noChange`；'
-      '如需合并，按下方合并指令在**同一次调用**中补充 `op=set`。'
-      '本回合不得输出正文、不得联网、不得修改世界状态 / 角色状态 / 当前时间。'
-      '若第一步已读取过历史，其 `<memorySummary>` 结果已在上下文中，'
+      '[State-maintenance turn] 正文已完成，现进入第二步：维护**世界状态与记忆总结**。'
+      '**在同一回合里一次性发出两个编辑调用**：'
+      '① 用 `$kEditWorldStateToolName` 按正文情节更新世界状态里**实际变化**的行'
+      '（确无变化才用 `op=noChange` + 非空 `reason`）；'
+      '② 用 `$kEditHistoryToolName` 的 `op=append` 追加**恰好一条**本轮记忆条目'
+      '（`{轮次}` 为本轮轮号裸数字，`{时间}` 为正文的 `## 当前时间`；'
+      '历史栏不接受 `op=noChange`；如需合并，按下方合并指令在**同一次调用**中'
+      '补充 `op=set`）。'
+      '本回合不得输出正文、不得联网、不得修改角色状态 / 当前时间。'
+      '若第一步已读取过两栏，其 `<worldState>` / `<memorySummary>` 结果已在上下文中，'
       '维护步的重复读取将被拒绝；仅当第一步漏读时允许补读一次。';
 
   /// 修复回合指令（接在维护回合之后）。
   static const String stateHeadFix =
       '[State-maintenance turn] 仅修复下列各项，只调用工具，不得输出正文。'
-      '锚点须从对话中已有的历史结果块与失败回传的栏目全文中复制；'
-      '确实无法定位时方可使用 `op=reset` 整栏重写。仅维护记忆总结，清单须全部完成。';
+      '锚点须从对话中已有的栏目结果块（`<worldState>` / `<memorySummary>`）与'
+      '失败回传的栏目全文中复制；确实无法定位时方可使用 `op=reset` 整栏重写。'
+      '仅维护世界状态与记忆总结，清单须全部完成。';
 
   /// 历史栏已有本轮条目时的维护补充句（避免模型重复 append）。
   static const String stateHeadEntryExists =
@@ -202,8 +212,8 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
 
   /// 清单项优先级（数值越小越靠前）：历史 > 角色 > 世界 > 其他。
   ///
-  /// 世界 / 角色的两档优先级**保留为框架**：当前档位只注册历史栏目，清单里
-  /// 实际只会出现记忆与工具失败说明（后者归「其他」）。
+  /// 当前 Lv.1 现役栏目是历史与世界（两栏都可能出现在清单里）；角色的优先级
+  /// 仍保留为框架（该栏目由正文携带，不产生缺口）。
   static int problemPriority(String line) {
     if (line.contains('memorySummary')) return 0;
     if (line.contains('characterState')) return 1;

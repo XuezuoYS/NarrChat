@@ -94,6 +94,21 @@ void main() {
         callArgs(id, {'edits': edits}),
       ];
 
+  /// 维护回合（合规形态）：**同一次响应**里改世界状态 + 追加本轮记忆条目。
+  List<String> maintenanceLines({
+    required String entry,
+    String worldId = 'fc_world',
+    String entryId = 'fc_memory',
+    String worldLine = '- 地点：青云宗主殿',
+  }) => [
+        ...editLines(worldId, AgentStateSection.worldState, [
+          {'op': 'append', 'newLine': worldLine},
+        ]),
+        ...editLines(entryId, AgentStateSection.memorySummary, [
+          {'op': 'append', 'newLine': entry},
+        ]),
+      ];
+
   /// 只回文本的帧（标题帧 / 空手帧）。
   List<String> textOnlyLines(String narrative) => [
         textDelta(narrative),
@@ -101,14 +116,12 @@ void main() {
         '',
       ];
 
-  /// Lv.1 正文回合的 5 区块正文（世界 / 角色 / 时间随正文携带，无记忆区块）。
-  const String story5 =
+  /// Lv.1 正文回合的 4 区块正文（世界 / 记忆随工具维护，正文只带角色状态）。
+  const String story4 =
       '## 剧情演绎\n殿前风冷。\n\n## 推荐行动\n递上名帖\n\n'
-      '## 当前时间\n第二天 辰时\n\n## 世界状态\n- 地点：青云宗主殿\n\n'
-      '## 角色状态\n## 林远\n- 气血：60';
+      '## 当前时间\n第二天 辰时\n\n## 角色状态\n## 林远\n- 气血：60';
 
-  /// 只回 5 区块正文的帧（正文回合 / 空手回合的通用返回）。
-  List<String> story5Lines() => textOnlyLines(story5);
+  List<String> story4Lines() => textOnlyLines(story4);
 
   /// 新格式记忆条目（`轮次 | 时间 | 内容`）。
   const String memoryEntry = '- 1 | 第二天 辰时 | 殿前递帖';
@@ -129,7 +142,7 @@ void main() {
   // Lv.1 主流程
   // ---------------------------------------------------------------------------
 
-  test('AGENT Lv.1：调研(读史) → 正文 5 区块 → 维护补记忆；共 3 回合', () async {
+  test('AGENT Lv.1：调研(读两栏) → 正文 4 区块 → 同次响应维护两栏；共 3 回合', () async {
     final capturedBodies = <Map<String, dynamic>>[];
     final ai = AiService(
       client: MockClient((request) async {
@@ -144,14 +157,16 @@ void main() {
           ]);
         }
         if (idx == 2) {
-          // 第 2 回合 = 正文：5 区块（世界 / 角色随正文携带，无记忆区块）。
-          return sse(story5Lines());
+          // 第 2 回合 = 正文：4 区块（世界 / 记忆随工具维护，正文只带角色状态）。
+          return sse(story4Lines());
         }
         // 第 3 回合 = 维护：正文完成后单独请求，落本轮记忆条目。
         return sse([
-          ...editLines('h1', AgentStateSection.memorySummary, [
-            {'op': 'append', 'newLine': '- 第1轮｜日期：第二天 辰时｜殿前递帖'},
-          ]),
+          ...maintenanceLines(
+            entry: '- 第1轮｜日期：第二天 辰时｜殿前递帖',
+            entryId: 'h1',
+            worldId: 'h1_world',
+          ),
           completed('resp_h', input: 2, output: 2),
           '',
         ]);
@@ -181,7 +196,7 @@ void main() {
       'effort': 'high',
     });
 
-    // 工具集 = 历史一读一写 + 联网（世界 / 角色不在其中）。
+    // 工具集 = 世界 + 历史两读两写 + 联网（角色不在其中）。
     final names = (capturedBodies.first['tools'] as List)
         .cast<Map<String, dynamic>>()
         .map((t) => t['name'])
@@ -189,27 +204,33 @@ void main() {
     expect(
       names,
       containsAll([
+        'narrchat_readWorldState',
+        'narrchat_editWorldState',
         'narrchat_readHistory',
         'narrchat_editHistory',
         'narrchat_webSearch',
         'narrchat_webFetchPage',
       ]),
     );
-    expect(names, isNot(contains('narrchat_editWorldState')));
     expect(names, isNot(contains('narrchat_readCharacterState')));
-    // instructions = Lv.1 的 5 区块契约 + 历史工具契约；三回合共用同一前缀
-    //（服务商上下文缓存依赖此）。
-    expect('${capturedBodies.first['instructions']}', contains('仅输出 5 个二级标题'));
+    expect(names, isNot(contains('narrchat_editCharacterState')));
+    // instructions = Lv.1 的 4 区块契约 + 世界 / 历史工具契约；三回合共用同一
+    // 前缀（服务商上下文缓存依赖此）。
+    expect('${capturedBodies.first['instructions']}', contains('仅输出 4 个二级标题'));
     expect(
       '${capturedBodies.first['instructions']}',
       contains('narrchat_readHistory'),
+    );
+    expect(
+      '${capturedBodies.first['instructions']}',
+      contains('narrchat_readWorldState'),
     );
     for (final b in capturedBodies.skip(1)) {
       expect(b['instructions'], capturedBodies.first['instructions']);
       expect(b['tools'], capturedBodies.first['tools']);
     }
 
-    // 落库：世界 / 角色 / 时间来自正文文本，历史来自工具落地。
+    // 落库：世界 / 记忆来自工具落地；角色 / 时间来自正文文本。
     final round = (await stack.repos.rounds.loadChain('b1')).rounds
         .firstWhere((r) => r.roundIndex == 1);
     expect(round.aiNarrative, contains('殿前风冷'));
@@ -252,7 +273,7 @@ void main() {
         }
         if (calls == 2) {
           return sse([
-            textDelta(story5),
+            textDelta(story4),
             completed('resp_s', input: 2, output: 2),
             '',
           ]);
@@ -261,9 +282,11 @@ void main() {
         if (!maintenanceStarted.isCompleted) maintenanceStarted.complete();
         await maintenanceGate.future;
         return sse([
-          ...editLines('m1', AgentStateSection.memorySummary, [
-            {'op': 'append', 'newLine': memoryEntry},
-          ]),
+          ...maintenanceLines(
+            entry: memoryEntry,
+            entryId: 'm1',
+            worldId: 'm1_world',
+          ),
           completed('resp_m', input: 3, output: 4),
           '',
         ]);
@@ -328,14 +351,16 @@ void main() {
           ]);
         }
         if (idx == 2) {
-          // 正文回合：5 区块。
-          return sse(story5Lines());
+          // 正文回合：4 区块。
+          return sse(story4Lines());
         }
         // 维护回合：正文完成后单独请求，落本轮条目。
         return sse([
-          ...editLines('fc_m', AgentStateSection.memorySummary, [
-            {'op': 'append', 'newLine': '- 第1轮｜日期：第二天 辰时｜殿前递帖'},
-          ]),
+          ...maintenanceLines(
+            entry: '- 第1轮｜日期：第二天 辰时｜殿前递帖',
+            entryId: 'fc_m',
+            worldId: 'fc_m_world',
+          ),
           completed('resp_m'),
           '',
         ]);
@@ -393,11 +418,11 @@ void main() {
   // 预览 / 强制选项
   // ---------------------------------------------------------------------------
 
-  test('AGENT Lv.1 预览请求体：首回合 = 调研回合（不是正文回合），工具只含历史两件 + 联网两件', () async {
+  test('AGENT Lv.1 预览请求体：首回合 = 调研回合（不是正文回合），工具含世界 + 历史四件 + 联网', () async {
     final provider = RoundProvider(
       rounds: stack.repos.rounds,
       books: stack.repos.books,
-      aiService: AiService(client: MockClient((_) async => sse(story5Lines()))),
+      aiService: AiService(client: MockClient((_) async => sse(story4Lines()))),
       aiSettingsProvider: AiSettingsProvider(),
       experimentalSettings: AgentModeSettings(),
       retryDelay: Duration.zero,
@@ -410,7 +435,7 @@ void main() {
     );
     final body = preview.firstFrame;
     expect(body['model'], 'deepseek-flash');
-    expect('${body['instructions']}', contains('仅输出 5 个二级标题'));
+    expect('${body['instructions']}', contains('仅输出 4 个二级标题'));
     expect('${body['instructions']}', contains('narrchat_readHistory'));
     expect(body['input'], isA<List>());
     // 首回合 = 调研回合：末条是紧随用户输入之后的「【调研回合】」指令，
@@ -423,13 +448,15 @@ void main() {
       isTrue,
       reason: '用户输入仍在 input 里',
     );
-    // 工具集 = 历史一读一写 + 联网；世界 / 角色工具不再注册。
+    // 工具集 = 世界 + 历史两读两写 + 联网；角色工具不注册。
     final tools = (body['tools'] as List).cast<Map<String, dynamic>>();
     expect(tools.map((t) => t['name']).toList(), [
-        'narrchat_readHistory',
-        'narrchat_editHistory',
-        'narrchat_webSearch',
-        'narrchat_webFetchPage',
+      'narrchat_readWorldState',
+      'narrchat_readHistory',
+      'narrchat_editWorldState',
+      'narrchat_editHistory',
+      'narrchat_webSearch',
+      'narrchat_webFetchPage',
     ], reason: '顺序即请求体 tools 数组顺序（前缀缓存依赖此）');
     expect(
       tools.map((t) => t['name']),
@@ -465,7 +492,7 @@ void main() {
         rounds: stack.repos.rounds,
         books: stack.repos.books,
         aiService: AiService(
-          client: MockClient((_) async => sse(story5Lines())),
+          client: MockClient((_) async => sse(story4Lines())),
         ),
         aiSettingsProvider: settings,
         experimentalSettings: experimental,
@@ -508,7 +535,7 @@ void main() {
   // 帧会话 / 兼容降级
   // ---------------------------------------------------------------------------
 
-  test('AGENT Lv.1 思考块回传：同一回合调两个工具 → 下一回合每调用各配一块（真实 400 复现）', () async {
+  test('AGENT Lv.1 思考块回传：同一回合调多个工具 → 下一回合每调用各配一块（真实 400 复现）', () async {
     final capturedBodies = <Map<String, dynamic>>[];
     final ai = AiService(
       client: MockClient((request) async {
@@ -525,9 +552,11 @@ void main() {
               'Need the history and a memory entry first.',
             ),
             ...readLines('fc_1', 'narrchat_readHistory'),
-            ...editLines('fc_2', AgentStateSection.memorySummary, [
-              {'op': 'append', 'newLine': memoryEntry},
-            ]),
+            ...maintenanceLines(
+              entry: memoryEntry,
+              entryId: 'fc_2',
+              worldId: 'fc_2_world',
+            ),
             completed('resp_1'),
             '',
           ]);
@@ -538,13 +567,15 @@ void main() {
         }
         if (idx == 3) {
           // 正文回合。
-          return sse(textOnlyLines(story5));
+          return sse(textOnlyLines(story4));
         }
         // 维护回合：落记忆条目。
         return sse([
-          ...editLines('fc_3', AgentStateSection.memorySummary, [
-            {'op': 'append', 'newLine': memoryEntry},
-          ]),
+          ...maintenanceLines(
+            entry: memoryEntry,
+            entryId: 'fc_3',
+            worldId: 'fc_3_world',
+          ),
           completed('resp_3'),
           '',
         ]);
@@ -579,7 +610,7 @@ void main() {
       for (var i = 0; i < input2.length; i++)
         if (input2[i]['type'] == 'function_call') i,
     ];
-    expect(callIndexes, hasLength(2));
+    expect(callIndexes, hasLength(3));
     for (final at in callIndexes) {
       expect(at, greaterThan(0));
       final block = input2[at - 1];
@@ -628,18 +659,20 @@ void main() {
           ]);
         }
         if ('$lastUser'.startsWith('【正文回合】')) {
-          // 正文回合（有状态续接）→ 5 区块正文。
+          // 正文回合（有状态续接）→ 4 区块正文。
           return sse([
-            textDelta(story5),
+            textDelta(story4),
             completed('resp_s', input: 12, output: 5),
             '',
           ]);
         }
         // 维护回合：本轮条目落地（续接被拒后的全量重发也走这条）。
         return sse([
-          ...editLines('h1', AgentStateSection.memorySummary, [
-            {'op': 'append', 'newLine': memoryEntry},
-          ]),
+          ...maintenanceLines(
+            entry: memoryEntry,
+            entryId: 'h1',
+            worldId: 'h1_world',
+          ),
           completed('resp_m', input: 2, output: 2),
           '',
         ]);
@@ -733,14 +766,16 @@ void main() {
           ]);
         }
         if (calls == 2) {
-          // 正文回合：5 区块正常产出。
-          return sse(textOnlyLines(story5));
+          // 正文回合：4 区块正常产出。
+          return sse(textOnlyLines(story4));
         }
         // 维护回合：补上本轮记忆条目。
         return sse([
-          ...editLines('h1', AgentStateSection.memorySummary, [
-            {'op': 'append', 'newLine': memoryEntry},
-          ]),
+          ...maintenanceLines(
+            entry: memoryEntry,
+            entryId: 'h1',
+            worldId: 'h1_world',
+          ),
           completed('resp_m', input: 2, output: 2),
           '',
         ]);
@@ -760,14 +795,15 @@ void main() {
     // 调研 1 + 正文 1 + 维护 1 = 3 回合（维护每轮必发）。
     expect(bodies, hasLength(3));
 
-    // 维护回合：只维护记忆总结；读过的历史在上下文里，重复读取会被拒。
+    // 维护回合：维护世界状态与记忆总结；两栏读取结果在上下文里，重复读取会被拒。
     final maintenance =
         (bodies.last['input'] as List).cast<Map<String, dynamic>>().lastWhere(
               (i) => i['role'] == 'user',
             )['content']
             as String;
     expect(maintenance, startsWith('[State-maintenance turn]'));
-    expect(maintenance, contains('**仅维护记忆总结**'));
+    expect(maintenance, contains('维护**世界状态与记忆总结**'));
+    expect(maintenance, contains('narrchat_editWorldState'));
     expect(maintenance, contains('narrchat_editHistory'));
     expect(maintenance, isNot(contains('不输出任何文本')));
     expect(maintenance, contains('重复读取'));
@@ -823,7 +859,7 @@ void main() {
             '',
           ]);
         }
-        if (calls == 2) return sse(textOnlyLines(story5));
+        if (calls == 2) return sse(textOnlyLines(story4));
         // 维护 4 回合：前 3 回合空手文本，第 4 回合被截断（本轮最后一回合 →
         // 截断提示 + 缺项警告同时出现）。
         return sse(calls == 6 ? truncatedLines : textOnlyLines('维护回合空手。'));
@@ -868,14 +904,14 @@ void main() {
   // 常驻警告 / 空正文失败
   // ---------------------------------------------------------------------------
 
-  test('AGENT Lv.1 记忆未落地 → 警告常驻该轮（随代落库），删除该轮一并清除', () async {
+  test('AGENT Lv.1 两栏都没落地 → 警告常驻该轮（随代落库），删除该轮一并清除', () async {
     var calls = 0;
     final ai = AiService(
       client: MockClient((request) async {
         calls++;
         // 每回合都只回文本：调研 1 回合、正文 1 回合、维护 4 回合；
-        // 记忆条目始终没落地 → 缺项转常驻警告。
-        return sse(textOnlyLines(story5));
+        // 两栏始终没落地 → 缺项转常驻警告。
+        return sse(textOnlyLines(story4));
       }),
     );
     final provider = RoundProvider(
@@ -892,9 +928,9 @@ void main() {
 
     final round = (await stack.repos.rounds.loadChain('b1')).rounds
         .firstWhere((r) => r.roundIndex == 1);
-    // Lv.1 只有历史栏目经工具维护：世界 / 角色 / 时间都属正文，不参与缺项。
+    // Lv.1 的托管理栏目 = 世界 + 历史：两栏都没落地 → 两条缺项；角色 / 时间属正文。
+    expect(provider.roundWarningsFor(1), contains('世界状态本轮未更新'));
     expect(provider.roundWarningsFor(1), contains('记忆总结本轮未更新'));
-    expect(provider.roundWarningsFor(1), isNot(contains('世界状态本轮未更新')));
     expect(provider.roundWarningsFor(1), isNot(contains('角色状态本轮未更新')));
     expect(provider.roundWarningsFor(1), isNot(contains('当前时间')));
     // 提示不是内容：正文照常落库，警告单独挂在这一代上。
@@ -919,9 +955,11 @@ void main() {
         if (calls == 2) {
           // 调研结束后尝试提前写记忆（第一步会被拒绝）……
           return sse([
-            ...editLines('h1', AgentStateSection.memorySummary, [
-              {'op': 'append', 'newLine': memoryEntry},
-            ]),
+            ...maintenanceLines(
+              entry: memoryEntry,
+              entryId: 'h1',
+              worldId: 'h1_world',
+            ),
             completed('resp_h'),
             '',
           ]);
@@ -976,12 +1014,14 @@ void main() {
           ]);
         }
         if (idx == 2) {
-          return sse([textDelta(story5), completed('resp_s'), '']);
+          return sse([textDelta(story4), completed('resp_s'), '']);
         }
         return sse([
-          ...editLines('h1', AgentStateSection.memorySummary, [
-            {'op': 'append', 'newLine': '- 第1轮｜日期：第二天 辰时｜殿前递帖'},
-          ]),
+          ...maintenanceLines(
+            entry: '- 第1轮｜日期：第二天 辰时｜殿前递帖',
+            entryId: 'h1',
+            worldId: 'h1_world',
+          ),
           completed('resp_h', input: 2, output: 3, cached: 1),
           '',
         ]);
@@ -1042,7 +1082,7 @@ void main() {
               '',
             ]);
           }
-          return sse([textDelta(story5), completed('resp_s'), '']);
+          return sse([textDelta(story4), completed('resp_s'), '']);
         }
         // 子平台：Chat 非流式（模型能力里 supportsStreaming=false）。
         expect(request.url.host, 'sub.example.com');
@@ -1054,6 +1094,23 @@ void main() {
                   'role': 'assistant',
                   'content': '',
                   'tool_calls': [
+                    {
+                      'id': 'w1',
+                      'type': 'function',
+                      'function': {
+                        'name': agentEditToolName(
+                          AgentStateSection.worldState,
+                        ),
+                        'arguments': jsonEncode({
+                          'edits': [
+                            {
+                              'op': 'append',
+                              'newLine': '- 地点：青云宗主殿',
+                            },
+                          ],
+                        }),
+                      },
+                    },
                     {
                       'id': 'h1',
                       'type': 'function',
@@ -1133,12 +1190,14 @@ void main() {
           ]);
         }
         if (idx == 2) {
-          return sse([textDelta(story5), completed('resp_s'), '']);
+          return sse([textDelta(story4), completed('resp_s'), '']);
         }
         return sse([
-          ...editLines('h1', AgentStateSection.memorySummary, [
-            {'op': 'append', 'newLine': '- 第1轮｜日期：第二天 辰时｜殿前递帖'},
-          ]),
+          ...maintenanceLines(
+            entry: '- 第1轮｜日期：第二天 辰时｜殿前递帖',
+            entryId: 'h1',
+            worldId: 'h1_world',
+          ),
           completed('resp_h', input: 2, output: 3, cached: 1),
           '',
         ]);

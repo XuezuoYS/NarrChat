@@ -12,7 +12,7 @@ import 'package:narrchat/services/agent/web_search_tool.dart';
 /// （`<worldState>` / `<characterState>` / `<memorySummary>`）与参数 / `op` 取值；
 /// 不出现语言标记，也不出现成句英文。
 ///
-/// 当前档位只注册历史一读一写；世界 / 角色两对工具保留为框架，这里按栏目全开
+/// 当前档位注册世界 + 历史四件；角色两对工具保留为框架，这里按栏目全开
 /// 直接测 `buildStateTools`，确保框架工具的描述同样符合文案契约。
 ///
 /// 联网工具的调用指导（何时调用、搜索后必须打开页面）只在这里声明——

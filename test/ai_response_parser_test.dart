@@ -243,7 +243,7 @@ void main() {
       );
     });
 
-    test('反解析按契约补回围栏（serialize / serializeChatWithoutMemory）', () {
+    test('反解析按契约补回围栏（serialize / serializeAgentBodyWithCharacter）', () {
       const parsed = ParsedAiResponse(
         aiNarrative: '正文。',
         characterState: '# 主角\n## 张三\n- 体力：100',
@@ -253,10 +253,15 @@ void main() {
         AiResponseParser.serialize(parsed),
         contains('## 角色状态\n```markdown\n# 主角\n## 张三\n- 体力：100\n```'),
       );
+      // Agent Lv.1 的正文形态：角色状态仍在正文里，世界 / 记忆不在。
+      final agentBody = AiResponseParser.serializeAgentBodyWithCharacter(parsed);
       expect(
-        AiResponseParser.serializeChatWithoutMemory(parsed),
+        agentBody,
         contains('## 角色状态\n```markdown\n# 主角\n## 张三\n- 体力：100\n```'),
       );
+      expect(agentBody, isNot(contains('## 世界状态')));
+      expect(agentBody, isNot(contains('## 记忆总结')));
+      expect(agentBody, isNot(contains('晴天。')));
       // 空角色状态不补围栏，保持空区块形态。
       expect(
         AiResponseParser.serialize(const ParsedAiResponse(aiNarrative: '正文。')),

@@ -16,11 +16,11 @@ import 'state/agent_state_working_copy.dart';
 /// - [historyShape]：历史轮次 assistant 消息的拼合形态。
 ///
 /// 当前唯一 Agent 档位（Lv.1）为两步流程：第一步调研 + 正文，第二步单独维护
-/// 记忆总结；世界 / 角色随正文携带，只有历史栏目注册工具。
+/// **世界状态与记忆总结**；角色状态随正文携带，只有世界 / 历史两个栏目注册工具。
 ///
 /// 历史上的完整 Agent（Lv.2：世界 / 角色 / 历史六工具 + 正文三小节）**已移除**；
-/// 六工具实现与多栏目缺口框架仍留在 `state/` 下作为后续档位的基础设施，但当前
-/// 没有任何档位把世界 / 角色栏目放进 [toolSections]。
+/// 六工具实现与多栏目缺口框架仍留在 `state/` 下作为后续档位的基础设施，角色
+/// 那一对当前没有档位注册（世界 / 历史已随 Lv.1 现役）。
 class AgentModeProfile {
   const AgentModeProfile._({
     required this.level,
@@ -43,16 +43,20 @@ class AgentModeProfile {
     historyShape: AssistantHistoryShape.chat,
   );
 
-  /// Lv.1：仅历史（记忆总结）工具 + 联网；正文 5 区块。
+  /// Lv.1：世界状态 + 历史（记忆总结）工具 + 联网；正文 4 区块
+  /// （剧情 / 行动 / 时间 / 角色状态）。
   static const AgentModeProfile lv1 = AgentModeProfile._(
     level: AgentModeLevel.lv1,
     promptMode: PromptMode.agentLv1,
-    toolSections: <AgentStateSection>[AgentStateSection.memorySummary],
-    historyShape: AssistantHistoryShape.chatWithoutMemory,
+    toolSections: <AgentStateSection>[
+      AgentStateSection.worldState,
+      AgentStateSection.memorySummary,
+    ],
+    historyShape: AssistantHistoryShape.agentBodyWithCharacter,
   );
 
   /// 完整 Agent（Lv.2）的「六工具 + 正文三小节」档案随该档位一起移除；六工具
-  /// 实现与多栏目缺口框架保留在 `state/` 下，当前没有档位注册它们。
+  /// 实现与多栏目缺口框架保留在 `state/` 下，角色那一对当前没有档位注册。
   final AgentModeLevel level;
 
   /// 本轮提示词的生成模式（[PromptMode]，分派到 v3 文本契约）。
