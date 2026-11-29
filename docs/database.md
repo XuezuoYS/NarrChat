@@ -215,7 +215,7 @@ Token 统计卡只显示主模型；否则分别显示主模型 / 子模型 / �
 | `user_input` | TEXT | DEFAULT `''` | 用户输入 |
 | `ai_narrative` | TEXT | DEFAULT `''` | AI 返回正文 |
 | `world_state` | TEXT | DEFAULT `''` | 世界状态 |
-| `character_state` | TEXT | DEFAULT `''` | 角色状态 |
+| `character_state` | TEXT | DEFAULT `''` | 角色状态（默认模式 = 合并后的完整状态栏；全量模式 = 模型原样输出） |
 | `memory_summary` | TEXT | DEFAULT `''` | 记忆总结 |
 | `current_time` | TEXT | DEFAULT `''` | 剧情内当前时间，属于内容而非数据库时间戳 |
 | `recommended_action` | TEXT | DEFAULT `''` | 推荐下一步 |

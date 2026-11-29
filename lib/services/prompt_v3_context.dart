@@ -83,7 +83,10 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
     sections.add(
       '$stylePriorityUser\n\n'
       '# 本轮输出契约：\n\n'
-      '${roundContract(request.mode)}',
+      '${roundContract(
+        request.mode,
+        fullCharacterStateRewrite: request.fullCharacterStateRewrite,
+      )}',
     );
 
     return sections.join('\n\n---\n\n');
@@ -118,12 +121,15 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
       '仅需保证格式正确且剧情与状态连贯。';
 
   /// `# 本轮输出契约：` 下的正文（模式专属的本轮执行要求）。
-  static String roundContract(PromptMode mode) => mode == PromptMode.chat
-      ? '现在开始输出：直接给出 6 个二级标题区块'
-          '（${PromptV3Sections.sectionChain(PromptV3Sections.sectionOrder)}），'
-          '自 `## 剧情演绎` 开始；`## 记忆总结` 须按「记忆条目格式」逐轮逐条目复述，'
-          '不得缺轮。不得复述指令、不得解释、不得输出区块以外的内容。'
-      : '现在开始，按两步执行：第一步在**同一回合里一次性调用** '
+  ///
+  /// Chat 的 `## 角色状态` 提醒随 [fullCharacterStateRewrite] 二选一；Agent 的
+  /// 同义提醒在正文回合指令（[stageStory]）里。
+  static String roundContract(
+    PromptMode mode, {
+    bool fullCharacterStateRewrite = false,
+  }) {
+    if (mode != PromptMode.chat) {
+      return '现在开始，按两步执行：第一步在**同一回合里一次性调用** '
           '`$kReadWorldStateToolName` 与 `$kReadHistoryToolName` 各一次'
           '（如需现实资料则同批联网）。调研结束后立即在思考通道确定大纲并撰写正文，'
           '仅输出 4 个二级标题：'
@@ -136,6 +142,18 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
           '`$kEditHistoryToolName` 追加本轮记忆条目，'
           '不得修改正文、角色状态或时间。'
           '禁止复述历史与工具结果，禁止复述本指令。';
+    }
+    final characterLine = fullCharacterStateRewrite
+        ? '`## 角色状态` 按全量重写处理：重要角色须保留，'
+              '不重要的配角 / 路人角色可以省略（省略即删除）；'
+        : '`## 角色状态` 只写本轮出场（或需要删除）的角色，'
+              '未出场角色不写，应用会保留其上一轮状态；';
+    return '现在开始输出：直接给出 6 个二级标题区块'
+        '（${PromptV3Sections.sectionChain(PromptV3Sections.sectionOrder)}），'
+        '自 `## 剧情演绎` 开始；$characterLine'
+        '`## 记忆总结` 须按「记忆条目格式」逐轮逐条目复述，'
+        '不得缺轮。不得复述指令、不得解释、不得输出区块以外的内容。';
+  }
 
   /// Chat 的本轮记忆合并指令（用户消息，后置词之后；无动作 → 空列表）。
   static List<String> memoryMergeChatNote(MemoryMergePlan? plan) {
@@ -172,14 +190,27 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
       '应用将立即发起正文回合，由你直接撰写正文（状态维护留至第二步）。';
 
   /// 正文回合（唯一上屏步）：调研结束后立刻写 4 区块正文。
-  static String get stageStoryText =>
-      '【正文回合】调研已结束，现按调研结果、本轮输入与本书设定 / 文笔参考撰写正文：'
-      '先在思考通道确定大纲，仅输出 4 个二级标题'
-      '（${PromptV3Sections.sectionChain(PromptV3Sections.agentBodySectionOrder)}）；'
-      '`## 当前时间` 填写本轮**结束**时的剧情内时间，格式沿用历史。'
-      '第一步**禁止**写 `## ${PromptV3Sections.worldStateSection}` 与 '
-      '`## ${PromptV3Sections.memorySection}`，禁止调用任一状态编辑器'
-      '（状态维护留至第二步）。禁止复述历史、工具结果与本指令。';
+  ///
+  /// 默认模式提醒「只写出场角色」；全量模式提醒「重要角色保留、配角可省略」。
+  static String get stageStoryText => _stageStoryText(full: false);
+
+  /// 正文回合（全量模式：「每轮全量重写角色状态栏」开启）。
+  static String get stageStoryTextFull => _stageStoryText(full: true);
+
+  static String _stageStoryText({required bool full}) {
+    final characterLine = full
+        ? '`## 角色状态` 全量重写：重要角色须保留，'
+              '不重要的配角 / 路人角色可以省略；'
+        : '`## 角色状态` 只写本轮出场（或需要删除）的角色，未出场角色不写；';
+    return '【正文回合】调研已结束，现按调研结果、本轮输入与本书设定 / 文笔参考'
+        '撰写正文：先在思考通道确定大纲，仅输出 4 个二级标题'
+        '（${PromptV3Sections.sectionChain(PromptV3Sections.agentBodySectionOrder)}）；'
+        '$characterLine'
+        '`## 当前时间` 填写本轮**结束**时的剧情内时间，格式沿用历史。'
+        '第一步**禁止**写 `## ${PromptV3Sections.worldStateSection}` 与 '
+        '`## ${PromptV3Sections.memorySection}`，禁止调用任一状态编辑器'
+        '（状态维护留至第二步）。禁止复述历史、工具结果与本指令。';
+  }
 
   /// 维护回合指令头（主回合 = 首回合；修复回合只按清单补缺口）。
   static const String stateHeadMain =
@@ -221,7 +252,8 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
   String stagePrepare(AgentStageRequest request) => stagePrepareText;
 
   @override
-  String stageStory(AgentStageRequest request) => stageStoryText;
+  String stageStory(AgentStageRequest request) =>
+      request.fullCharacterStateRewrite ? stageStoryTextFull : stageStoryText;
 
   @override
   String stageState(AgentStageRequest request) => _stateDirective(request);  /// 维护 / 修复回合的正文（接口方法体放在这里，便于两个 `stage*` 并排读）。

@@ -160,6 +160,19 @@ void main() {
       expect(contract, contains('一次性发出两个编辑调用'));
       expect(contract, isNot(contains('直接给出 6 个二级标题区块')));
     });
+
+    test('Chat 角色状态提醒随「每轮全量重写」切换', () {
+      final delta = PromptV3Context.roundContract(PromptMode.chat);
+      expect(delta, contains('只写本轮出场（或需要删除）的角色'));
+      expect(delta, isNot(contains('全量重写')));
+
+      final full = PromptV3Context.roundContract(
+        PromptMode.chat,
+        fullCharacterStateRewrite: true,
+      );
+      expect(full, contains('按全量重写处理'));
+      expect(full, contains('不重要的配角 / 路人角色可以省略'));
+    });
   });
 
   group('修改轮（按意见重写某一轮）', () {
@@ -301,6 +314,18 @@ void main() {
       expect(story, contains('`## 记忆总结`'));
       expect(story, contains('禁止调用任一状态编辑器'));
       expect(story, contains('禁止复述历史、工具结果与本指令'));
+    });
+
+    test('正文回合角色状态提醒随「每轮全量重写」切换', () {
+      final delta = promptInterface.stageStory(const AgentStageRequest());
+      expect(delta, contains('只写本轮出场（或需要删除）的角色'));
+      expect(delta, isNot(contains('全量重写')));
+
+      final full = promptInterface.stageStory(
+        const AgentStageRequest(fullCharacterStateRewrite: true),
+      );
+      expect(full, contains('全量重写：重要角色须保留'));
+      expect(full, contains('不重要的配角 / 路人角色可以省略'));
     });
 
     test('维护回合（主回合）：维护世界 + 记忆，同一次响应两个编辑', () {

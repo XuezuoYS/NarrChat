@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:narrchat/providers/ai_settings_provider.dart';
 import 'package:narrchat/providers/cloud_sync_provider.dart';
 import 'package:narrchat/providers/experimental_settings_provider.dart';
+import 'package:narrchat/providers/prompt_settings_provider.dart';
 import 'package:narrchat/providers/ui_settings_provider.dart';
 import 'package:narrchat/screens/settings_screen.dart';
 import 'package:narrchat/services/local_config_service.dart';
@@ -53,12 +54,16 @@ void main() {
       child: ChangeNotifierProvider(
         create: (_) => ExperimentalSettingsProvider(),
         child: ChangeNotifierProvider(
-          create: (_) => CloudSyncProvider(),
+          // 通用设置页「会话工作模式」末尾的角色状态栏开关。
+          create: (_) => PromptSettingsProvider(),
           child: ChangeNotifierProvider(
-            create: (_) => UiSettingsProvider(),
-            child: MaterialApp(
-              theme: NarrChatTheme.light,
-              home: const SettingsScreen(),
+            create: (_) => CloudSyncProvider(),
+            child: ChangeNotifierProvider(
+              create: (_) => UiSettingsProvider(),
+              child: MaterialApp(
+                theme: NarrChatTheme.light,
+                home: const SettingsScreen(),
+              ),
             ),
           ),
         ),

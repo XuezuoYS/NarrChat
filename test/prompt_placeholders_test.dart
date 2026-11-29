@@ -9,6 +9,7 @@ import 'package:narrchat/services/agent/state/agent_state_working_copy.dart';
 import 'package:narrchat/services/agent/state/state_coverage.dart';
 import 'package:narrchat/services/agent/state/state_tools.dart';
 import 'package:narrchat/services/agent/web_search_tool.dart';
+import 'package:narrchat/services/character_state_merge.dart';
 import 'package:narrchat/services/memory_merge_planner.dart';
 import 'package:narrchat/services/prompt_interface.dart';
 import 'package:narrchat/services/prompt_v3_build.dart';
@@ -54,7 +55,9 @@ void main() {
       PromptV3Sections.mustSegment1,
       PromptV3Sections.generalOutputContract,
       PromptV3Sections.characterStateFormat,
+      PromptV3Sections.characterStateFormatFull,
       PromptV3Sections.characterStateCompleteness,
+      PromptV3Sections.characterStateCompletenessFull,
       PromptV3Sections.memoryEntryFormat(),
       PromptV3Sections.memoryMergePolicy(0),
       PromptV3Sections.memoryMergePolicy(5),
@@ -68,6 +71,7 @@ void main() {
       PromptV3Context.stylePriorityUser,
       PromptV3Context.stagePrepareText,
       PromptV3Context.stageStoryText,
+      PromptV3Context.stageStoryTextFull,
       PromptV3Context.stateHeadMain,
       PromptV3Context.stateHeadFix,
       PromptV3Context.stateHeadEntryExists,
@@ -89,8 +93,39 @@ void main() {
         ..add(PromptV3Sections.accord(mode, 0))
         ..add(PromptV3Sections.accord(mode, 5))
         ..add(PromptV3Context.roundContract(mode))
+        ..add(
+          PromptV3Sections.accord(mode, 0, fullCharacterStateRewrite: true),
+        )
+        ..add(
+          PromptV3Context.roundContract(
+            mode,
+            fullCharacterStateRewrite: true,
+          ),
+        )
         ..add(const PromptV3Build().system(request))
+        ..add(
+          const PromptV3Build().system(
+            PromptRequest(
+              book: book,
+              mode: mode,
+              lastRound: lastRound,
+              userInput: '输入',
+              fullCharacterStateRewrite: true,
+            ),
+          ),
+        )
         ..add(const PromptV3Context().user(request))
+        ..add(
+          const PromptV3Context().user(
+            PromptRequest(
+              book: book,
+              mode: mode,
+              lastRound: lastRound,
+              userInput: '输入',
+              fullCharacterStateRewrite: true,
+            ),
+          ),
+        )
         // 修改轮（按意见重写某轮）：与新建轮同构的另一份 user 模板，同样受
         // 「不举例 / 只用中文占位符」约束。
         ..add(
@@ -196,16 +231,24 @@ void main() {
   });
 
   test('角色状态形态：围栏内结构用中文占位符表达（不写死取值）', () {
-    final shared = PromptV3Sections.characterStateFormat;
-    for (final placeholder in const [
-      '`# 类别名`',
-      '`## 角色名`',
-      '`- 属性名：属性值`',
-    ]) {
-      expect(shared, contains(placeholder), reason: '缺：$placeholder');
+    final delta = PromptV3Sections.characterStateFormat;
+    final full = PromptV3Sections.characterStateFormatFull;
+    for (final shared in [delta, full]) {
+      for (final placeholder in const [
+        '`# 类别名`',
+        '`## 角色名`',
+        '`- 属性名：属性值`',
+      ]) {
+        expect(shared, contains(placeholder), reason: '缺：$placeholder');
+      }
+      expect(shared, contains('围栏'), reason: '必须点明 `## 角色状态` 的围栏要求');
     }
-    expect(shared, contains('围栏'), reason: '必须点明 `## 角色状态` 的围栏要求');
-    expect(shared, contains('未登场（本轮未出现）'));
+    // 默认模式：只写出场角色 + 删除标记；全量模式：重要角色保留、配角可省略。
+    expect(delta, contains('只写**本轮出场**的角色'));
+    expect(delta, contains(CharacterStateMerge.deleteMarker));
+    expect(delta, isNot(contains('未登场（本轮未出现）')));
+    expect(full, contains('未登场（本轮未出现）'));
+    expect(full, isNot(contains(CharacterStateMerge.deleteMarker)));
   });
 
   test('记忆合并档位文案带上 2T 上限口径（5 / 10）', () {

@@ -5,6 +5,7 @@ import '../models/agent_mode_level.dart';
 import '../models/ai_platform.dart';
 import '../providers/ai_settings_provider.dart';
 import '../providers/experimental_settings_provider.dart';
+import '../providers/prompt_settings_provider.dart';
 import '../services/agent/agent_sub_model.dart';
 import 'other_settings_section.dart';
 import 'settings/settings_kit.dart';
@@ -17,7 +18,9 @@ import 'ui_settings_form.dart';
 /// - 其它设置：应用行为类杂项（「检查更新」开关 + 预发布版本开关 +
 ///   「立即检查更新」入口）；
 /// - 会话工作模式（实验性）：Agent 模式档位（无 / Lv.1）、非创作步子模型、
-///   思考链压缩两级开关；分区标题与卡片内各行标题都带黄色「（实验性）」标注。
+///   思考链压缩两级开关；分区标题与卡片内四行实验性选项标题都带黄色
+///   「（实验性）」标注。卡片末尾另有**非实验性**的「每轮全量重写角色状态栏」
+///   开关（默认关，行标题不带实验性标注）。
 ///
 /// 设置保存到本地 JSON 配置文件（local_config/app_settings.json），不参与云同步。
 class GeneralSettingsForm extends StatelessWidget {
@@ -78,7 +81,9 @@ class GeneralSettingsForm extends StatelessWidget {
 /// - **整行任意位置可点**即可展开档位菜单（不必对准右侧箭头）；
 /// - 行内只保留**简要**介绍（工具 / 分步生成 + 指示器限制 + 破坏性变更声明），
 ///   各档位的差异写在**下拉选项内**（[AgentModeLevel.menuDetail]）；
-/// - 下拉行为统一由 [SettingsSelectRow] 提供（整行点击 + 菜单圆角继承主题）。
+/// - 下拉行为统一由 [SettingsSelectRow] 提供（整行点击 + 菜单圆角继承主题）；
+/// - 卡片末尾的「每轮全量重写角色状态栏」是**非实验性**的普通开关，
+///   与 Agent 档位正交（Chat / Agent 都生效）。
 class _ExperimentalSettingsSection extends StatefulWidget {
   const _ExperimentalSettingsSection();
 
@@ -116,6 +121,7 @@ class _ExperimentalSettingsSectionState
   @override
   Widget build(BuildContext context) {
     final experimental = context.watch<ExperimentalSettingsProvider>();
+    final promptSettings = context.watch<PromptSettingsProvider>();
     final aiSettings = context.watch<AiSettingsProvider>();
     return SettingsCard(
       child: Column(
@@ -131,6 +137,9 @@ class _ExperimentalSettingsSectionState
             const Divider(height: 1, indent: 14, endIndent: 14),
             _buildCompressAllSwitch(experimental),
           ],
+          // 卡片末尾：非实验性的角色状态栏形态（与 Agent 档位正交）。
+          const Divider(height: 1, indent: 14, endIndent: 14),
+          _buildFullCharacterStateSwitch(promptSettings),
         ],
       ),
     );
@@ -302,6 +311,24 @@ class _ExperimentalSettingsSectionState
       value: experimental.compressAllReasoning,
       switchKey: const ValueKey('experimental_compress_all_reasoning_switch'),
       onChanged: _toggleCompressAllReasoning,
+    );
+  }
+
+  /// 「每轮全量重写角色状态栏」（**非实验性**，默认关）。
+  ///
+  /// 关 = 每轮只写出场角色、应用合并；开 = 每轮全量重写、应用原样落库。
+  /// 与 Agent 档位正交，Chat / Agent 两个模式都生效。
+  Widget _buildFullCharacterStateSwitch(PromptSettingsProvider promptSettings) {
+    return SettingsSwitchRow(
+      icon: Icons.list_alt_outlined,
+      title: '每轮全量重写角色状态栏',
+      subtitle:
+          '默认关。应在模型无法正确变更所有需要变更的角色时才开启；'
+          '开启后每轮重写全部角色状态，会消耗更多 token。',
+      value: promptSettings.fullCharacterStateRewrite,
+      switchKey: const ValueKey('prompt_full_character_state_rewrite_switch'),
+      onChanged: (value) =>
+          promptSettings.setFullCharacterStateRewrite(value),
     );
   }
 }

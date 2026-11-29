@@ -7,6 +7,7 @@ import 'package:narrchat/models/ai_platform.dart';
 import 'package:narrchat/models/api_type.dart';
 import 'package:narrchat/providers/ai_settings_provider.dart';
 import 'package:narrchat/providers/experimental_settings_provider.dart';
+import 'package:narrchat/providers/prompt_settings_provider.dart';
 import 'package:narrchat/providers/ui_settings_provider.dart';
 import 'package:narrchat/services/system_fonts_service.dart';
 import 'package:narrchat/theme/app_theme.dart';
@@ -36,31 +37,36 @@ void main() {
     double width, {
     ExperimentalSettingsProvider? experimental,
     AiSettingsProvider? ai,
+    PromptSettingsProvider? promptSettings,
   }) {
     return ChangeNotifierProvider.value(
       value: UiSettingsProvider(),
       child: ChangeNotifierProvider(
         // 子模型行需要读取平台 / 模型列表与当前主模型；构造注入不触碰真实配置。
         create: (_) => ai ?? AiSettingsProvider(),
-      child: ChangeNotifierProvider(
-        // Agent 档位由实验性设置 Provider 驱动（构造注入初值，
-        // 不触碰真实配置文件）。
-        create: (_) => experimental ?? ExperimentalSettingsProvider(),
-        child: MaterialApp(
-          theme: NarrChatTheme.light,
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: width,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(24),
-                  child: const GeneralSettingsForm(),
+        child: ChangeNotifierProvider(
+          // Agent 档位由实验性设置 Provider 驱动（构造注入初值，
+          // 不触碰真实配置文件）。
+          create: (_) => experimental ?? ExperimentalSettingsProvider(),
+          child: ChangeNotifierProvider(
+            // 「每轮全量重写角色状态栏」由独立 Provider 驱动（非实验性）。
+            create: (_) => promptSettings ?? PromptSettingsProvider(),
+            child: MaterialApp(
+              theme: NarrChatTheme.light,
+              home: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: width,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: const GeneralSettingsForm(),
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
       ),
     );
   }
@@ -447,6 +453,53 @@ void main() {
     // 逐档说明移入下拉选项，不再出现在卡片简介里。
     expect(find.textContaining('previous_response_id'), findsNothing);
     expect(find.textContaining('narrchat_editWorldState'), findsNothing);
+  });
+
+  testWidgets('每轮全量重写角色状态栏：非实验性、默认关、灰字提示、位于卡片末尾', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final promptSettings = PromptSettingsProvider();
+    await tester.pumpWidget(buildApp(1000, promptSettings: promptSettings));
+    await tester.pump();
+
+    final toggle = find.byKey(
+      const ValueKey('prompt_full_character_state_rewrite_switch'),
+    );
+    expect(toggle, findsOneWidget);
+    // 非实验性：标题不带「（实验性）」后缀。
+    expect(find.text('每轮全量重写角色状态栏'), findsOneWidget);
+    expect(
+      find.text('每轮全量重写角色状态栏（实验性）', findRichText: true),
+      findsNothing,
+    );
+    // 灰字提示：说明开启时机与 token 成本。
+    expect(find.textContaining('无法正确变更所有需要变更的角色'), findsOneWidget);
+    expect(find.textContaining('会消耗更多 token'), findsOneWidget);
+    // 默认关。
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(promptSettings.fullCharacterStateRewrite, isFalse);
+
+    // 位于思考链压缩开关之后（卡片末尾）。
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    final compress = find.byKey(
+      const ValueKey('experimental_compress_non_body_reasoning_switch'),
+    );
+    expect(
+      tester.getTopLeft(toggle).dy,
+      greaterThan(tester.getTopLeft(compress).dy),
+    );
+
+    // 点击标题整行即可切换（与其它开关一致的交互）。
+    await tester.tap(find.text('每轮全量重写角色状态栏'));
+    await tester.pumpAndSettle();
+    expect(promptSettings.fullCharacterStateRewrite, isTrue);
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(promptSettings.fullCharacterStateRewrite, isFalse);
   });
 }
 

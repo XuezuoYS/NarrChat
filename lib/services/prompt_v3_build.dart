@@ -31,7 +31,11 @@ class PromptV3Build implements SystemPromptSource, SystemSectionSource {
       PromptSection(name: 'must', text: mustBlocks.join('\n\n')),
       PromptSection(
         name: 'accord',
-        text: PromptV3Sections.accord(request.mode, book.memorySummaryRounds),
+        text: PromptV3Sections.accord(
+          request.mode,
+          book.memorySummaryRounds,
+          fullCharacterStateRewrite: request.fullCharacterStateRewrite,
+        ),
       ),
       PromptSection(name: 'extra', text: PromptV3Sections.extra(mods)),
       PromptSection(name: 'about', text: PromptV3Sections.about(book)),

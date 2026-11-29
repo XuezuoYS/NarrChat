@@ -485,7 +485,8 @@ class StateEditException implements Exception {
 /// 本轮落库用的状态快照（**按栏拼装**，单一构造点是
 /// `RoundProvider._mergedSnapshot`）：
 /// - 世界状态 / 记忆总结 = 工作副本（工具维护的事实）；
-/// - 角色状态 = 正文解析（`## 角色状态` 小节，随正文携带）；
+/// - 角色状态 = 正文解析（`## 角色状态` 小节，随正文携带；这里只是模型本轮
+///   写出的**增量**，合并 / 全量落库由 `RoundProvider` 在生成结束后完成）；
 /// - 当前时间 = 正文解析（缺失时沿用工作副本的上一轮时间）。
 ///
 /// `aiNarrative` / `recommendedAction` 由调用方另行从正文解析。

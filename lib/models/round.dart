@@ -37,6 +37,12 @@ class Round {
   final String userInput;
   final String aiNarrative;
   final String worldState;
+
+  /// 角色状态栏（**完整状态**）。
+  ///
+  /// - 默认模式：模型本轮只写「出场 / 待删除角色」的增量，应用按名字合并进
+  ///   上一轮，落库的是合并后的完整状态；
+  /// - 全量模式：模型每轮全量重写，落库的是模型原样输出（空块时沿用上一轮）。
   final String characterState;
   final String memorySummary;
   final String currentTime;

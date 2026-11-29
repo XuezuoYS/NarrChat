@@ -353,6 +353,7 @@ class AgentRoundRunner {
     this.chaining = false,
     this.compressNonBodyReasoning = true,
     this.compressAllReasoning = false,
+    this.fullCharacterStateRewrite = false,
     this.maxPrepFrames = kAgentMaxPrepFrames,
     this.maxStoryFrames = kAgentMaxStoryFrames,
     this.maxStateFrames = kAgentMaxStateFrames,
@@ -419,6 +420,13 @@ class AgentRoundRunner {
   /// - [compressAllReasoning]：所有回合（含第一步调研 + 正文）都压缩。
   final bool compressNonBodyReasoning;
   final bool compressAllReasoning;
+
+  /// 正文回合的角色状态形态（设置项「每轮全量重写角色状态栏」）：
+  /// - `false`：只写本轮出场 / 待删除角色；
+  /// - `true`：全量重写，重要角色保留、不重要的配角 / 路人可省略。
+  ///
+  /// 只影响正文回合指令里那句角色状态要求；状态落库策略由调用方决定。
+  final bool fullCharacterStateRewrite;
 
   /// 某个步开始时回调（UI 据此显示「状态维护中」等状态）。
   final void Function(AgentStage stage)? onStageStarted;
@@ -995,10 +1003,15 @@ class AgentRoundRunner {
           'content': _prompt.stagePrepare(const AgentStageRequest()),
         });
       case AgentStage.story:
-        // 把「现在只写四个区块」说在最近处（与系统契约同一真源）。
+        // 把「现在只写四个区块」与角色状态形态说在最近处
+        // （与系统契约同一真源；形态随「每轮全量重写」设置切换）。
         _items.add({
           'role': 'user',
-          'content': _prompt.stageStory(const AgentStageRequest()),
+          'content': _prompt.stageStory(
+            AgentStageRequest(
+              fullCharacterStateRewrite: fullCharacterStateRewrite,
+            ),
+          ),
         });
       case AgentStage.state:
         _items.add(_stateDirective(problems, first: first));

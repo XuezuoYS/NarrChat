@@ -23,6 +23,7 @@ import '../utils/memory_entry_format.dart';
 import 'agent/state/state_edit_rules.dart';
 import 'agent/state/state_tool_names.dart';
 import 'agent/web_tool_names.dart';
+import 'character_state_merge.dart';
 import 'prompt_text.dart';
 import 'prompt_text_format.dart';
 
@@ -87,28 +88,64 @@ class PromptV3Sections {
       '其余各条独占一行，仅描述行动本身，不得复述剧情或添加其他内容。'
       '若历史中出现 `- `、`* ` 或其他形式的写法，一律不得沿用，必须按本条重写。';
 
-  /// `# 角色状态格式要求：`（围栏 + 层级 + 类别顺序 + 完整性口径）。
+  /// `# 角色状态格式要求：`（默认模式：本轮只写「出场角色 + 待删除角色」）。
   static const String characterStateFormat =
+      '# 角色状态格式要求：\n'
+      '\n'
+      '- `## 角色状态` 的正文整体置于 Markdown 围栏内'
+      '（以三个反引号开启并标注 `markdown`，围栏内不得再出现围栏标记），'
+      '围栏内按「`# 类别名` → `## 角色名` → `- 属性名：属性值`」的层级组织；'
+      '即使只修改一个角色，也必须写全这两级标题。\n'
+      '- 类别顺序须与本书设定的角色层级排序规则完全一致。\n'
+      '- 本轮只写**本轮出场**的角色，以及**本轮需要删除**的角色；'
+      '其余角色一律不写，应用会原样保留其上一轮状态。\n'
+      '- 写出的角色都须**完整重写**其所属类别格式中的全部属性项'
+      '（即使只有一处变化，也不得只写变化项）。\n'
+      '- 新登场的角色须按所属类别格式补齐全部属性项；'
+      '类别格式之外的附加条目同样保留。\n'
+      '- 需要删除某个角色时，在该角色标题下只写一行 '
+      '`${CharacterStateMerge.deleteMarker}`'
+      '（逐字照抄：大小写与符号全半角必须一致，空格与换行不限），'
+      '不得附加任何其它文字；应用会删除该角色。\n'
+      '- 历史消息里的 `## 角色状态` 是应用保存的完整状态，'
+      '只用于读取，本轮不得整块照抄。\n'
+      '- 本轮没有任何角色出场或需要删除时，`## 角色状态` 的围栏内保持为空。';
+
+  /// `# 角色状态格式要求：`（全量模式：每轮重写，重要角色保留、配角可省略）。
+  static const String characterStateFormatFull =
       '# 角色状态格式要求：\n'
       '\n'
       '- `## 角色状态` 的正文整体置于 Markdown 围栏内'
       '（以三个反引号开启并标注 `markdown`，围栏内不得再出现围栏标记），'
       '围栏内按「`# 类别名` → `## 角色名` → `- 属性名：属性值`」的层级组织。\n'
       '- 类别顺序须与本书设定的角色层级排序规则完全一致。\n'
-      '- 每个角色均须补齐其所属类别格式中的**全部**属性项，不得缺少任何一项；'
-      '未发生变化的内容按上一轮原样保留，仅修改实际发生变化的条目。\n'
-      '- 本轮未登场的角色同样必须保留，其状态类属性写为「未登场（本轮未出现）」，'
-      '不得删除任何角色；新登场的角色须按所属类别格式补齐；'
-      '类别格式之外的附加条目同样保留。';
+      '- 本轮全量重写角色状态栏：写出的角色均须补齐其所属类别格式中的'
+      '**全部**属性项；未发生变化的内容按上一轮原样保留，'
+      '仅修改实际发生变化的条目。\n'
+      '- 重要角色（主要角色、长期登场角色等）必须保留，即使本轮未出场也要写出，'
+      '其状态类属性写为「未登场（本轮未出现）」；'
+      '不重要的配角 / 路人角色可以省略，省略即从状态栏移除；'
+      '新登场的角色须按所属类别格式补齐；类别格式之外的附加条目同样保留。';
 
-  /// `# 角色状态完整性要求：`（独立子模块，不与上面的格式规则混写）。
+  /// `# 角色状态完整性要求：`（默认模式：覆盖所有出场角色，未出场角色由应用保留）。
   static const String characterStateCompleteness =
       '# 角色状态完整性要求：\n'
       '\n'
-      '角色状态必须完整：所有已登场角色均须保留'
-      '（主要角色即使连续多轮未出场亦不例外）；'
-      '新增条目须按所属类别格式补齐**全部**属性项；'
-      '类别格式之外的附加条目同样保留，一律不得删除。';
+      '角色状态必须覆盖本轮所有出场角色：每个出场角色都要在 `## 角色状态` 中'
+      '出现并完整重写，漏写会使其状态停在上一轮。'
+      '未出场的角色不写、也不能用省略表示删除；'
+      '删除只认 `${CharacterStateMerge.deleteMarker}`'
+      '（大小写与符号全半角严格一致，'
+      '空格与换行不限），其它写法一律无效。';
+
+  /// `# 角色状态完整性要求：`（全量模式：重要角色一个都不能少；配角可省略）。
+  static const String characterStateCompletenessFull =
+      '# 角色状态完整性要求：\n'
+      '\n'
+      '角色状态全量重写：重要角色（主要角色、长期登场角色等）一个都不能少，'
+      '即使本轮未出场也要写出；不重要的配角 / 路人角色可以省略（省略即删除）；'
+      '写出的角色须补齐所属类别格式的**全部**属性项；'
+      '类别格式之外的附加条目同样保留。';
 
   /// `# 记忆条目格式：`（单轮 + 合并两种形态；模板来自
   /// `utils/memory_entry_format.dart`，不在这里另写一份字面量）。
@@ -184,15 +221,29 @@ class PromptV3Sections {
   }
 
   /// `{system_accord}`：按固定顺序拼 7~8 个子模块。
-  static String accord(PromptMode mode, int memorySummaryRounds) {
+  ///
+  /// [fullCharacterStateRewrite] = true 时把两个角色状态子模块换成全量形态
+  /// （设置项「每轮全量重写角色状态栏」），其余子模块不变。
+  static String accord(
+    PromptMode mode,
+    int memorySummaryRounds, {
+    bool fullCharacterStateRewrite = false,
+  }) {
     final blocks = <String>[
       requestProtocol(mode),
       generalOutputContract,
-      characterStateFormat,
-      characterStateCompleteness,
+      fullCharacterStateRewrite
+          ? characterStateFormatFull
+          : characterStateFormat,
+      fullCharacterStateRewrite
+          ? characterStateCompletenessFull
+          : characterStateCompleteness,
       memoryEntryFormat(),
       memoryMergePolicy(memorySummaryRounds),
-      outputSectionContract(mode),
+      outputSectionContract(
+        mode,
+        fullCharacterStateRewrite: fullCharacterStateRewrite,
+      ),
       if (mode != PromptMode.chat) stateToolContract(),
     ];
     return blocks.join('\n\n');
@@ -234,26 +285,40 @@ class PromptV3Sections {
       names.map((name) => '`## $name`').join(' → ');
 
   /// `# 输出区块契约：` 的正文（按模式取；两模式共用同一套子模块）。
-  static String outputSectionContract(PromptMode mode) =>
+  ///
+  /// Chat 的 `## 角色状态` 说明随 [fullCharacterStateRewrite] 二选一；Agent 的
+  /// 正文区块清单不变（角色状态的去留写在本回合指令与 accord 规则里）。
+  static String outputSectionContract(
+    PromptMode mode, {
+    bool fullCharacterStateRewrite = false,
+  }) =>
       mode == PromptMode.chat
-      ? '# 输出区块契约：\n\n${_chatSectionContract()}'
+      ? '# 输出区块契约：\n\n'
+            '${_chatSectionContract(full: fullCharacterStateRewrite)}'
       : '# 输出区块契约：\n\n${_agentSectionContract()}';
 
-  static String _chatSectionContract() =>
-      '你的输出只允许出现以下 6 个二级标题（`##`），顺序固定：'
-      '不得缺少、调换或改写标题名。\n'
-      '\n'
-      '${sectionChain(sectionOrder)}\n'
-      '\n'
-      '- `## 剧情演绎` 为正文主体，须完整推进剧情；完成后依次给出其余区块。\n'
-      '- `## 世界状态` 与 `## 角色状态` 须完整沿写上一轮的内容：'
-      '未变更的设定不得遗漏或改写，仅修改实际发生变化的条目。\n'
-      '- `## 当前时间` 沿用上一轮的时间格式，按剧情推进更新时间内容，'
-      '不得随意改变格式。\n'
-      '- `## 记忆总结` 的写法见上文「记忆条目格式」，'
-      '本轮是否需要合并见「记忆总结轮次合并」。\n'
-      '- 需要现实世界资料时，应先检索（搜索 → 打开页面读取正文），'
-      '检索完成后一次性完成正文，不得将正文拆分到多次回复中。';
+  static String _chatSectionContract({required bool full}) {
+    final characterLine = full
+        ? '- `## 角色状态` 按全量重写处理：重要角色须保留；'
+              '不重要的配角 / 路人角色可以省略（省略即删除）。'
+        : '- `## 角色状态` 只写本轮出场（或需要删除）的角色；'
+              '未出场的角色不写，应用会保留其上一轮状态。';
+    return '你的输出只允许出现以下 6 个二级标题（`##`），顺序固定：'
+        '不得缺少、调换或改写标题名。\n'
+        '\n'
+        '${sectionChain(sectionOrder)}\n'
+        '\n'
+        '- `## 剧情演绎` 为正文主体，须完整推进剧情；完成后依次给出其余区块。\n'
+        '- `## 世界状态` 须完整沿写上一轮的内容：'
+        '未变更的设定不得遗漏或改写，仅修改实际发生变化的条目。\n'
+        '$characterLine\n'
+        '- `## 当前时间` 沿用上一轮的时间格式，按剧情推进更新时间内容，'
+        '不得随意改变格式。\n'
+        '- `## 记忆总结` 的写法见上文「记忆条目格式」，'
+        '本轮是否需要合并见「记忆总结轮次合并」。\n'
+        '- 需要现实世界资料时，应先检索（搜索 → 打开页面读取正文），'
+        '检索完成后一次性完成正文，不得将正文拆分到多次回复中。';
+  }
 
   static String _agentSectionContract() => '本轮采用 Agent 模式，分为先后两步，不得跳步：\n'
       '\n'

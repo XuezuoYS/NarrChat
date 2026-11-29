@@ -33,6 +33,7 @@ import '../services/ai_request_body_builder.dart';
 import '../services/ai_response_parser.dart';
 import '../services/ai_service.dart';
 import '../services/branch_rules.dart';
+import '../services/character_state_merge.dart';
 import '../services/html_search_service.dart';
 import '../services/wire_messages.dart';
 import '../services/image_store.dart';
@@ -46,6 +47,7 @@ import 'ai_settings_provider.dart';
 import 'cloud_sync_provider.dart';
 import 'experimental_settings_provider.dart';
 import 'mod_provider.dart';
+import 'prompt_settings_provider.dart';
 import 'world_book_provider.dart';
 
 /// 单本书的运行时生成状态（支持多本书并发生成互不干扰）。
@@ -154,6 +156,9 @@ class RoundProvider extends ChangeNotifier {
 
     /// 实验性功能设置（Agent 模式开关；null = 视为关闭，仅测试/降级路径）。
     ExperimentalSettingsProvider? experimentalSettings,
+
+    /// 提示词输出行为设置（「每轮全量重写角色状态栏」；null = 视为关）。
+    PromptSettingsProvider? promptSettings,
     WorldBookProvider? worldBookProvider,
     ModProvider? modProvider,
     CloudSyncProvider? cloudSyncProvider,
@@ -185,6 +190,8 @@ class RoundProvider extends ChangeNotifier {
         // ignore: prefer_initializing_formals
         _experimentalSettings = experimentalSettings,
         // ignore: prefer_initializing_formals
+        _promptSettings = promptSettings,
+        // ignore: prefer_initializing_formals
         _worldBookProvider = worldBookProvider,
         // ignore: prefer_initializing_formals
         _modProvider = modProvider,
@@ -206,6 +213,7 @@ class RoundProvider extends ChangeNotifier {
   final WorldBookScanner _worldBookScanner;
   final AiSettingsProvider? _aiSettingsProvider;
   final ExperimentalSettingsProvider? _experimentalSettings;
+  final PromptSettingsProvider? _promptSettings;
   final WorldBookProvider? _worldBookProvider;
   final ModProvider? _modProvider;
   final CloudSyncProvider? _cloudSyncProvider;
@@ -281,6 +289,12 @@ class RoundProvider extends ChangeNotifier {
   /// 当前「压缩所有回合思考链」策略（无设置注入时按默认**关**）。
   bool get _compressAllReasoning =>
       _experimentalSettings?.compressAllReasoning ?? false;
+
+  /// 当前「每轮全量重写角色状态栏」策略（无设置注入时按默认**关**）。
+  ///
+  /// 关 = 只写出场角色、应用按名字合并；开 = 模型全量重写、应用原样落库。
+  bool get _fullCharacterStateRewrite =>
+      _promptSettings?.fullCharacterStateRewrite ?? false;
 
   List<Round> get rounds => _roundsView;
 
@@ -1149,6 +1163,9 @@ class RoundProvider extends ChangeNotifier {
     final agentLevel = settings == null ? AgentModeLevel.off : _agentLevel;
     final profile = AgentModeProfile.of(agentLevel);
     final agentMode = profile.isOn;
+    // 角色状态形态在组装时快照：提示词文本与落库策略共用同一个值，
+    // 生成中途改设置不会让本轮「说全量、存增量」（或反之）。
+    final fullCharacterStateRewrite = _fullCharacterStateRewrite;
     final responsesWire =
         settings?.selectedPlatform.apiType.isResponses ?? false;
     // 搜索能力：默认关闭，用户可在 Chat 页选项下拉中手动开启（lastSearch）；
@@ -1183,6 +1200,8 @@ class RoundProvider extends ChangeNotifier {
             ),
       // 工具名与同一轮的 `tools()` 同源：档位栏目 + 联网开关，纯计算不造工具。
       toolNames: promptToolNames(level: agentLevel, useSearch: useSearch),
+      // 角色状态：默认只写出场角色、应用合并；开启后全量重写、原样落库。
+      fullCharacterStateRewrite: fullCharacterStateRewrite,
     );
     final systemPrompt = promptInterface.system(promptRequest);
 
@@ -1321,6 +1340,7 @@ class RoundProvider extends ChangeNotifier {
         memoryMergePlan: memoryMergePlan,
         targetRoundIndex: targetRoundIndex,
         baseRound: lastRound,
+        fullCharacterStateRewrite: fullCharacterStateRewrite,
       );
     }
 
@@ -1361,6 +1381,7 @@ class RoundProvider extends ChangeNotifier {
         memoryMergePlan: memoryMergePlan,
         targetRoundIndex: targetRoundIndex,
         baseRound: lastRound,
+        fullCharacterStateRewrite: fullCharacterStateRewrite,
       );
     }
 
@@ -1395,6 +1416,7 @@ class RoundProvider extends ChangeNotifier {
       memoryMergePlan: memoryMergePlan,
       targetRoundIndex: targetRoundIndex,
       baseRound: lastRound,
+      fullCharacterStateRewrite: fullCharacterStateRewrite,
     );
   }
 
@@ -1591,10 +1613,27 @@ class RoundProvider extends ChangeNotifier {
       gen.agentEvents.clear();
 
       final parsed = AiResponseParser.parse(result.content);
-      // AGENT 模式：状态**只**来自本轮工作副本的合并结果（模型不再以文本
-      // 区块输出状态，正文里也没有状态区块可解析）；未落地的缺项由
-      // `AgentRoundResult.warnings` 常驻提示。Chat 模式仍解析文本区块。
+      // AGENT 模式：世界状态 / 记忆总结 / 当前时间来自本轮工作副本；角色状态
+      // 仍由正文携带（Chat 与 Agent 都从正文解析）。未落地的缺项由
+      // `AgentRoundResult.warnings` 常驻提示。
       final agentSnapshot = agentOutcome?.snapshot;
+      // 模型本轮写出的角色状态（Agent / Chat 同源：正文 `## 角色状态`）。
+      final rawCharacterState =
+          agentSnapshot?.characterState ?? parsed.characterState;
+      // 落库策略：
+      // - 默认：把「出场角色增量」按名字合并进上一轮完整状态；
+      // - 全量：模型已全量重写，原样落库；整块为空时保留上一轮（防漏块清空）。
+      final characterState = req.fullCharacterStateRewrite
+          ? (rawCharacterState.trim().isEmpty
+                ? (req.baseRound?.characterState ?? '')
+                : rawCharacterState)
+          : CharacterStateMerge.apply(
+              base: req.baseRound?.characterState ?? '',
+              delta: rawCharacterState,
+              categoryOrder: [
+                for (final category in b.roleCategories) category.name,
+              ],
+            );
 
       final newRound = Round(
         bookUuid: b.uuid,
@@ -1603,7 +1642,7 @@ class RoundProvider extends ChangeNotifier {
         userInput: retained.input,
         aiNarrative: parsed.aiNarrative,
         worldState: agentSnapshot?.worldState ?? parsed.worldState,
-        characterState: agentSnapshot?.characterState ?? parsed.characterState,
+        characterState: characterState,
         memorySummary: agentSnapshot?.memorySummary ?? parsed.memorySummary,
         currentTime: agentSnapshot?.currentTime ?? parsed.currentTime,
         recommendedAction: parsed.recommendedAction,
@@ -2241,6 +2280,8 @@ class RoundProvider extends ChangeNotifier {
       chaining: req.agentChaining,
       compressNonBodyReasoning: _compressNonBodyReasoning,
       compressAllReasoning: _compressAllReasoning,
+      // 正文回合指令里的角色状态形态（提示词与落库共用组装时的快照）。
+      fullCharacterStateRewrite: req.fullCharacterStateRewrite,
       // AGENT 单轮路径：搜索 / 打开页面事件由工具事件（流式预览 / 开始 /
       // 完成）**统一承载**——同一工具调用只产生一个事件框；活动回调仅用于
       // 新一轮思考块管理（否则会出现「联网搜索框 + Tool 框」双框）。
@@ -2341,11 +2382,12 @@ class RoundProvider extends ChangeNotifier {
   /// 本轮落库快照（档位差异的唯一处理点，**逐栏拼装**）：
   /// - 世界状态 / 记忆总结 = 工作副本（工具维护的事实）；
   /// - 角色状态 = 正文解析（`## 角色状态` 小节，随正文携带、没有工具）；
+  ///   这里保留**模型本轮写出的增量**，合并 / 全量落库由 `sendIntent` 完成；
   /// - 当前时间 = 正文解析，缺失时沿用工作副本的上一轮时间。
   ///
   /// 只有「由工具托管」的栏目才取工作副本；角色状态**必须**从正文解析——
   /// 工作副本里没有它（角色状态不参与工具维护）。正文解析不到时该项为空
-  /// （与 Chat 的缺失语义一致，不做兜底猜测）。
+  /// （合并阶段会把「空增量」处理成保留上一轮）。
   static RoundSnapshot _mergedSnapshot(
     AgentModeProfile profile,
     AgentStateWorkingCopy workingCopy,
@@ -3272,6 +3314,10 @@ class _RoundRequest {
   /// Agent 工作副本以它铺设（工具读取 / 编辑都停在上一轮）。
   final Round? baseRound;
 
+  /// 本轮角色状态形态（组装时快照）：`true` = 全量重写、原样落库；
+  /// `false` = 只写出场角色、按名字合并进上一轮。
+  final bool fullCharacterStateRewrite;
+
   const _RoundRequest({
     required this.systemPrompt,
     required this.historyMessages,
@@ -3290,5 +3336,6 @@ class _RoundRequest {
     this.memoryMergePlan,
     required this.targetRoundIndex,
     this.baseRound,
+    this.fullCharacterStateRewrite = false,
   });
 }

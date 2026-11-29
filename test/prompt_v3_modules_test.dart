@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:narrchat/models/book.dart';
 import 'package:narrchat/models/mod.dart';
 import 'package:narrchat/models/role_category.dart';
+import 'package:narrchat/services/character_state_merge.dart';
 import 'package:narrchat/services/prompt_text.dart';
 import 'package:narrchat/services/prompt_v3_build.dart';
 import 'package:narrchat/services/prompt_v3_sections.dart';
@@ -52,6 +53,7 @@ void main() {
     ModsBundle? modsBundle,
     String worldBook = '书籍世界书',
     List<String> toolNames = const [],
+    bool fullCharacterStateRewrite = false,
   }) =>
       PromptRequest(
         book: book,
@@ -60,6 +62,7 @@ void main() {
         worldBookEntries: worldBook,
         mods: modsBundle,
         toolNames: toolNames,
+        fullCharacterStateRewrite: fullCharacterStateRewrite,
       );
 
   Map<String, String> sectionsOf(PromptRequest request) => {
@@ -188,6 +191,25 @@ void main() {
       final accord = sectionsOf(requestOf())['accord']!;
       expect(accord, contains(kMemoryEntryFormat));
       expect(accord, contains(kMemoryMergedEntryFormat));
+    });
+
+    test('角色状态：默认只写出场角色 + 删除标记；全量模式相反', () {
+      final delta = sectionsOf(requestOf())['accord']!;
+      expect(delta, contains('只写**本轮出场**的角色'));
+      expect(delta, contains(CharacterStateMerge.deleteMarker));
+      expect(delta, isNot(contains('未登场（本轮未出现）')));
+      // Chat 输出契约也按模式换那一行。
+      expect(delta, contains('只写本轮出场（或需要删除）的角色'));
+      expect(delta, isNot(contains('全量重写')));
+
+      final full = sectionsOf(
+        requestOf(fullCharacterStateRewrite: true),
+      )['accord']!;
+      expect(full, contains('重要角色（主要角色、长期登场角色等）必须保留'));
+      expect(full, contains('未登场（本轮未出现）'));
+      expect(full, contains('不重要的配角 / 路人角色可以省略'));
+      expect(full, isNot(contains(CharacterStateMerge.deleteMarker)));
+      expect(full, contains('按全量重写处理：重要角色须保留'));
     });
   });
 

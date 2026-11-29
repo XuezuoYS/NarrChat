@@ -267,7 +267,7 @@ void main() {
     expect(round.aiNarrative, isNot(contains('本轮大纲')));
     expect(round.worldState, '- 地点：青云宗主殿');
     // 围栏在提取时已剥离：落库内容是纯文本（面板/编辑器不再看到围栏）。
-    expect(round.characterState, '## 林远\n- 气血：60');
+    expect(round.characterState, '## 林远\n\n- 气血：60');
     expect(round.currentTime, '第二天 辰时');
     expect(round.memorySummary, '- 第1轮｜日期：第二天 辰时｜殿前递帖');
     expect(provider.agentWarnings, isEmpty);
@@ -400,5 +400,74 @@ void main() {
         .firstWhere((r) => r.roundIndex == 1);
     expect(round.aiNarrative, contains('正文。'));
     expect(round.memorySummary, '- 1 | 第一天 午时 | 入门');
+  });
+
+  test('Agent Lv.1 开 + Chat 协议：正文只回一个角色时，其余角色按名字保留', () async {
+    final stack = await TestStack.create();
+    addTearDown(stack.dispose);
+    await stack.seedBook(uuid: 'b1', title: '测试书');
+    final first = await stack.seedRound(
+      'b1',
+      roundIndex: 1,
+      userInput: '第一章',
+      aiNarrative: '第一章正文',
+    );
+    await stack.repos.rounds.updateContent(
+      bookUuid: 'b1',
+      generationUuid: first.uuid,
+      fields: {
+        'character_state':
+            '# 主角\n## 林远\n- 气血：80\n# 女主角\n## 苏浅浅\n- 心情：平静',
+      },
+    );
+    var served = 0;
+    final ai = AiService(
+      client: MockClient((request) async {
+        served++;
+        if (served == 1) {
+          // 调研回合：同回合读世界 + 读历史。
+          return sse(
+            chatFrame(tools: [readWorld('call_w'), readHistory('call_r')]),
+          );
+        }
+        if (served == 2) {
+          // 正文回合：只回本轮出场的林远（增量）。
+          return sse(
+            chatFrame(
+              content: '## 剧情演绎\n第二章正文。\n\n## 推荐行动\n继续\n\n'
+                  '## 当前时间\n第三天 辰时\n\n'
+                  '## 角色状态\n# 主角\n## 林远\n- 气血：70',
+            ),
+          );
+        }
+        // 维护回合：世界 + 历史各一次编辑。
+        return sse(
+          chatFrame(
+            tools: [
+              editWorld('call_w9', '- 地点：大殿'),
+              editHistory('call_9', '- 2 | 第三天 辰时 | 继续'),
+            ],
+          ),
+        );
+      }),
+    );
+    final provider = RoundProvider(
+      rounds: stack.repos.rounds,
+      books: stack.repos.books,
+      aiService: ai,
+      aiSettingsProvider: ChatCompatibleSettings(),
+      experimentalSettings: AgentModeSettings(level: AgentModeLevel.lv1),
+      retryDelay: Duration.zero,
+    );
+    await provider.loadRounds('b1');
+
+    expect(await provider.sendRound(userInput: '第二章', book: book), isTrue);
+    final round = provider.rounds.firstWhere((r) => r.roundIndex == 2);
+    expect(round.characterState, contains('## 林远'));
+    expect(round.characterState, contains('- 气血：70'));
+    expect(round.characterState, isNot(contains('- 气血：80')));
+    expect(round.characterState, contains('# 女主角'));
+    expect(round.characterState, contains('## 苏浅浅'));
+    expect(round.characterState, contains('- 心情：平静'));
   });
 }

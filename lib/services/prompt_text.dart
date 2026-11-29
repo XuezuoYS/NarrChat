@@ -61,6 +61,7 @@ class PromptRequest {
     this.mods,
     this.rewrite,
     this.toolNames = const [],
+    this.fullCharacterStateRewrite = false,
   });
 
   /// 本书（书籍名 / 分类 / 设定 / 文笔 / 角色类别 / 记忆合并档位等全在内）。
@@ -94,6 +95,14 @@ class PromptRequest {
   /// 删；不认识的工具名被忽略（不映射、不报错）——工具清单的真源永远是
   /// `AgentToolSource.tools()`，这里只是同一轮注册结果的名字投影。
   final List<String> toolNames;
+
+  /// 「每轮全量重写角色状态栏」设置（默认关）。
+  ///
+  /// - `false`：本轮只写出场角色 + 待删除角色，应用把增量合并进上一轮；
+  /// - `true`：本轮全量重写，重要角色保留、不重要的配角 / 路人可省略。
+  ///
+  /// 只影响提示词文本；落库策略由 `RoundProvider` 按同一开关决定。
+  final bool fullCharacterStateRewrite;
 }
 
 /// 取用 Agent 阶段回合指令所需的上下文（按步骤取用，未用到的字段忽略）。
@@ -103,6 +112,7 @@ class AgentStageRequest {
     this.memoryMergePlan,
     this.first = true,
     this.problems = const [],
+    this.fullCharacterStateRewrite = false,
   });
 
   /// 本轮状态工作副本（维护步判定「本轮条目 / 合并是否落地」必需）。
@@ -116,6 +126,11 @@ class AgentStageRequest {
 
   /// 维护 / 修复回合的待修清单（应用侧缺口，未排序未截断）。
   final List<String> problems;
+
+  /// 正文回合的角色状态形态（设置项「每轮全量重写角色状态栏」）。
+  ///
+  /// 只影响正文回合指令里那句角色状态要求；调研 / 维护回合忽略。
+  final bool fullCharacterStateRewrite;
 }
 
 /// **system**（instructions）文本源。

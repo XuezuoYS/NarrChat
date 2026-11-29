@@ -13,6 +13,7 @@ import 'providers/cloud_sync_provider.dart';
 import 'providers/experimental_settings_provider.dart';
 import 'providers/mod_provider.dart';
 import 'providers/notification_settings_provider.dart';
+import 'providers/prompt_settings_provider.dart';
 import 'providers/round_provider.dart';
 import 'providers/sidebar_provider.dart';
 import 'providers/ui_settings_provider.dart';
@@ -66,6 +67,8 @@ Future<void> main() async {
   // 实验性功能设置（含「Agent 模式」两档：关 / Lv.1，默认关闭；
   // 独立于平台协议）。
   final experimentalSettingsProvider = ExperimentalSettingsProvider()..load();
+  // 提示词输出行为设置（「每轮全量重写角色状态栏」，非实验性，默认关）。
+  final promptSettingsProvider = PromptSettingsProvider()..load();
   // UI 设置：加载本地配置；随后台扫描系统字体，
   // 若已配置自定义全局字体则启动时加载，保证界面字体一致。
   final uiSettingsProvider = UiSettingsProvider();
@@ -110,6 +113,7 @@ Future<void> main() async {
   final roundProvider = RoundProvider(
     aiSettingsProvider: aiSettingsProvider,
     experimentalSettings: experimentalSettingsProvider,
+    promptSettings: promptSettingsProvider,
     worldBookProvider: worldBookProvider,
     modProvider: modProvider,
     cloudSyncProvider: cloudSyncProvider,
@@ -152,6 +156,7 @@ Future<void> main() async {
     NarrChatApp(
       aiSettingsProvider: aiSettingsProvider,
       experimentalSettingsProvider: experimentalSettingsProvider,
+      promptSettingsProvider: promptSettingsProvider,
       uiSettingsProvider: uiSettingsProvider,
       cloudSyncProvider: cloudSyncProvider,
       bookProvider: bookProvider,
@@ -212,6 +217,7 @@ Future<bool> _runAsImageViewerWindowIfNeeded() async {
 class NarrChatApp extends StatelessWidget {
   final AiSettingsProvider aiSettingsProvider;
   final ExperimentalSettingsProvider experimentalSettingsProvider;
+  final PromptSettingsProvider promptSettingsProvider;
   final UiSettingsProvider uiSettingsProvider;
   final CloudSyncProvider cloudSyncProvider;
   final BookProvider bookProvider;
@@ -229,6 +235,7 @@ class NarrChatApp extends StatelessWidget {
     super.key,
     required this.aiSettingsProvider,
     required this.experimentalSettingsProvider,
+    required this.promptSettingsProvider,
     required this.uiSettingsProvider,
     required this.cloudSyncProvider,
     required this.bookProvider,
@@ -247,6 +254,7 @@ class NarrChatApp extends StatelessWidget {
       providers: [
         ChangeNotifierProvider.value(value: aiSettingsProvider),
         ChangeNotifierProvider.value(value: experimentalSettingsProvider),
+        ChangeNotifierProvider.value(value: promptSettingsProvider),
         ChangeNotifierProvider.value(value: uiSettingsProvider),
         ChangeNotifierProvider.value(value: cloudSyncProvider),
         ChangeNotifierProvider.value(value: bookProvider),
