@@ -21,7 +21,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 /// 24：书库 `book_meta` 增加 `book_cover_img`（书籍自定义封面）。
 /// 25：`round_stack` 增加非创作步子模型（subagent）统计四列。
 /// 26：`mods` 增加最高优先约束 / 设定 / 文笔三列（v3 提示词的 Mod 七通道）。
-const int userDataDbVersion = 26;
+/// 27：书库新增 `bookmarks`（用户给某一代加的书签）。
+const int userDataDbVersion = 27;
 
 /// 本地缓存库 `library_cache.db` 的 schema 版本（本地库单独管理）。
 ///
@@ -143,6 +144,7 @@ Future<void> createBookSchema(Database db) async {
   ''');
   await _createRoundStackTable(db);
   await _createBranchesTable(db);
+  await createBookmarksTable(db);
 }
 
 /// `round_stack`：**唯一**的轮次记录表，没有投影表。
@@ -222,6 +224,25 @@ Future<void> _createBranchesTable(Database db) async {
   await db.execute(
     'CREATE INDEX IF NOT EXISTS ix_branches_working ON branches (branch_working)',
   );
+}
+
+/// `bookmarks`：用户给某一“代”加的书签。
+///
+/// - `uuid` 就是 `round_stack.uuid`（轮次 / 代次都从这里查），一代至多一条；
+/// - **不建外键、不级联删除**：删轮 / 删代 / 删分支后书签行保留，
+///   界面提示“行不存在”并让用户删（给误删留个念想，也不让同步打架）；
+/// - `created_at` 只用于展示与排序兜底，不参与云备份摘要；
+/// - `description` 是用户备注，可为空串。
+///
+/// **公开**给 `BookDb._upgradeSchema` 复用：老书在首次打开时补建同一张表。
+Future<void> createBookmarksTable(Database db) async {
+  await db.execute('''
+    CREATE TABLE IF NOT EXISTS bookmarks (
+      uuid        TEXT PRIMARY KEY,
+      created_at  TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT ''
+    )
+  ''');
 }
 
 // ---------------------------------------------------------------------------

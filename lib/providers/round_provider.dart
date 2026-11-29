@@ -33,6 +33,7 @@ import '../services/ai_request_body_builder.dart';
 import '../services/ai_response_parser.dart';
 import '../services/ai_service.dart';
 import '../services/branch_rules.dart';
+import '../services/bookmark_jump.dart';
 import '../services/character_state_merge.dart';
 import '../services/html_search_service.dart';
 import '../services/wire_messages.dart';
@@ -895,6 +896,81 @@ class RoundProvider extends ChangeNotifier {
   Future<void> adoptRoundStack({bool force = false}) async {
     if (_bookUuid.isEmpty) return;
     await loadRounds(_bookUuid);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 书签跳转（激活某一代）
+  // ---------------------------------------------------------------------------
+
+  /// 书签跳转前的状态检查：**同步**读本次 `loadRounds` 带回的全书元信息。
+  ///
+  /// 纯计算，不碰库；结果决定是直接跳、弹激活确认还是提示“行不存在”。
+  BookmarkJumpCheck bookmarkJumpCheck(String generationUuid) {
+    if (_bookUuid.isEmpty) {
+      return const BookmarkJumpCheck(kind: BookmarkJumpKind.missing);
+    }
+    return BookmarkJumpPlanner.check(
+      all: _chain.allMeta,
+      branches: _chain.branches,
+      workingBranch: _chain.workingBranch,
+      targetUuid: generationUuid,
+    );
+  }
+
+  /// 跳转并激活书签对应代。
+  ///
+  /// - 必要时切到目标分支，并把整条祖先路径设为组内选中，让书签那一代
+  ///   重新回到活动链；
+  /// - 生成中拒绝执行（改 `is_using` 会干扰在途生成）；
+  /// - 成功后重载活动链并校验目标代真的在链上；失败原因写 [error]。
+  ///
+  /// 只改“看哪一代 / 看哪个分支”的本机状态：不刷新 `updated_at`、不触发云备份。
+  Future<bool> activateBookmarkGeneration(String generationUuid) async {
+    if (_bookUuid.isEmpty) return false;
+    if (isSending) {
+      _error = '正在生成中，暂不可激活书签';
+      notifyListeners();
+      return false;
+    }
+    final check = bookmarkJumpCheck(generationUuid);
+    switch (check.kind) {
+      case BookmarkJumpKind.active:
+        return true;
+      case BookmarkJumpKind.inactive:
+        break;
+      case BookmarkJumpKind.missing:
+        _error = '书签对应的行不存在';
+        notifyListeners();
+        return false;
+      case BookmarkJumpKind.unreachable:
+        _error = '书签所在的上层轮次已被删除，无法激活';
+        notifyListeners();
+        return false;
+    }
+    final bookUuid = _bookUuid;
+    try {
+      await _roundsRepo.activateGenerationPath(
+        bookUuid: bookUuid,
+        branchUuid: check.targetBranchUuid,
+        path: check.activationPath,
+      );
+      _bumpVersions();
+      await loadRounds(bookUuid);
+      final activated = _rounds.any((round) => round.uuid == generationUuid);
+      if (!activated) {
+        _error = '激活后仍未找到这一代，请稍后重试';
+        notifyListeners();
+        return false;
+      }
+      return true;
+    } catch (e) {
+      _error = e.toString();
+      // 切分支与激活代是两次写：万一前一步成功、后一步失败，重载一次让界面
+      // 与库保持一致（loadRounds 内部会兜住自己的异常）。
+      await loadRounds(bookUuid);
+      notifyListeners();
+      return false;
+    }
   }
 
   /// 预览「此刻若点击发送将实际发出」的请求体（不发送、**无任何副作用**）。

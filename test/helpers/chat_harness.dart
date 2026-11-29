@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:narrchat/models/book.dart';
 import 'package:narrchat/providers/ai_settings_provider.dart';
 import 'package:narrchat/providers/book_provider.dart';
+import 'package:narrchat/providers/bookmark_provider.dart';
 import 'package:narrchat/providers/cloud_sync_provider.dart';
 import 'package:narrchat/providers/experimental_settings_provider.dart';
 import 'package:narrchat/providers/mod_provider.dart';
@@ -146,6 +147,9 @@ Future<RoundProvider> pumpChatScreen(
           create: (_) => ModProvider(repository: store.repos.mod),
         ),
         ChangeNotifierProvider<RoundProvider>.value(value: roundProvider),
+        ChangeNotifierProvider(
+          create: (_) => BookmarkProvider(repository: store.repos.bookmark),
+        ),
         ChangeNotifierProvider(create: (_) => SidebarProvider()),
         // 云同步（ChatScreen 进入书籍时触发自动同步；未配置时内部忽略）。
         ChangeNotifierProvider(create: (_) => CloudSyncProvider()),
@@ -240,6 +244,9 @@ Future<BookProvider> pumpHomeScreen(
             books: store.repos.books,
           ),
         ),
+        ChangeNotifierProvider(
+          create: (_) => BookmarkProvider(repository: store.repos.bookmark),
+        ),
         if (notificationSettings != null)
           ChangeNotifierProvider<NotificationSettingsProvider>.value(
             value: notificationSettings,
@@ -313,6 +320,9 @@ Future<({BookProvider books, RoundProvider rounds})> pumpNotificationHost(
           create: (_) => ModProvider(repository: stack.repos.mod),
         ),
         ChangeNotifierProvider<RoundProvider>.value(value: roundProvider),
+        ChangeNotifierProvider(
+          create: (_) => BookmarkProvider(repository: stack.repos.bookmark),
+        ),
         ChangeNotifierProvider(create: (_) => SidebarProvider()),
         ChangeNotifierProvider(create: (_) => CloudSyncProvider()),
         Provider<ImageImportService>(create: (_) => FakeImageImportService()),

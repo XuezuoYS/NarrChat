@@ -10,6 +10,7 @@ import 'package:narrchat/database/library_store.dart';
 import 'package:narrchat/database/mods_store.dart';
 import 'package:narrchat/database/sync_store.dart';
 import 'package:narrchat/models/book_meta.dart';
+import 'package:narrchat/models/bookmark.dart';
 import 'package:narrchat/models/branch.dart';
 import 'package:narrchat/models/mod.dart';
 import 'package:narrchat/models/round_generation.dart';
@@ -131,13 +132,13 @@ void main() {
       await old.close();
     }
 
-    test('建库：表齐全 / user_version 25 / meta 单行 / 目录读写与墓碑过滤', () async {
+    test('建库：表齐全 / user_version 27 / meta 单行 / 目录读写与墓碑过滤', () async {
       final path = newTempPath('v3_library_', 'narrchat_library.db');
       final store = LibraryDb(pathOverride: path);
 
       expect(await store.masterUuid(), isNotEmpty);
       expect(await store.databaseVersion(), userDataDbVersion);
-      expect(userDataDbVersion, 26);
+      expect(userDataDbVersion, 27);
 
       await store.putBook(const LibraryBookRow(bookUuid: 'b1', title: '甲'));
       await store.putBook(const LibraryBookRow(bookUuid: 'b2', title: '乙'));
@@ -513,7 +514,7 @@ void main() {
       await old.close();
     }
 
-    test('建库：五张表齐全，book_meta 单行且可读回', () async {
+    test('建库：六张表齐全，book_meta 单行且可读回', () async {
       path = newTempPath('v3_book_', 'narrbook_b1.db');
       final book = await BookDb.create(
         meta: sampleMeta('b1'),
@@ -571,6 +572,23 @@ void main() {
         'branch_name',
         'father_row_shot',
       ]);
+      expect(await columnsOf(db, 'bookmarks'), [
+        'uuid',
+        'created_at',
+        'description',
+      ]);
+      final tableNames = (await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name NOT LIKE 'sqlite_%'",
+      )).map((row) => row['name'] as String).toSet();
+      expect(tableNames, containsAll(const [
+        'book_meta',
+        'world_book_entries',
+        'use_mods',
+        'round_stack',
+        'branches',
+        'bookmarks',
+      ]));
       await db.close();
       await book.close();
     });
@@ -784,6 +802,80 @@ void main() {
         'deepseek-v4-pro',
       );
       await reupgraded.close();
+    });
+
+    test('v26 书库升级：补 bookmarks 表，老数据不动且重复升级幂等', () async {
+      final path = newTempPath('v3_book_upgrade_v27_', 'narrbook_b1.db');
+      final book = await BookDb.create(
+        meta: sampleMeta('b1'),
+        pathOverride: path,
+      );
+      await book.rounds.insert(
+        RoundGeneration(
+          meta: RoundMeta(
+            uuid: 'g1',
+            roundIndex: 1,
+            roundSerialNum: 1,
+            isUsing: true,
+            operatedAt: DateTime.utc(2026, 1, 1),
+          ),
+          aiNarrative: '旧正文',
+        ),
+      );
+      await book.close();
+
+      // 模拟 v26 文件：没有 bookmarks 表，user_version 回退到 26。
+      final raw = await databaseFactory.openDatabase(
+        path,
+        options: OpenDatabaseOptions(singleInstance: false),
+      );
+      await raw.execute('DROP TABLE bookmarks');
+      await raw.execute('PRAGMA user_version = 26');
+      await raw.close();
+
+      final upgraded = await BookDb.open(bookUuid: 'b1', pathOverride: path);
+      expect((await upgraded.rounds.generation('g1'))!.aiNarrative, '旧正文');
+      expect(await upgraded.bookmarks.list(), isEmpty);
+      final inserted = await upgraded.bookmarks.upsert(
+        Bookmark(
+          uuid: 'g1',
+          createdAt: DateTime.utc(2026, 2, 1),
+          description: '好段落',
+        ),
+      );
+      expect(inserted, isTrue);
+      final entries = await upgraded.bookmarks.listEntries();
+      expect(entries.single.roundIndex, 1);
+      expect(entries.single.description, '好段落');
+      await upgraded.close();
+
+      final db = await openAppDatabase(
+        path: path,
+        version: userDataDbVersion,
+        onCreate: createBookSchema,
+      );
+      expect(await columnsOf(db, 'bookmarks'), [
+        'uuid',
+        'created_at',
+        'description',
+      ]);
+      expect(await readUserVersion(db), userDataDbVersion);
+      expect(
+        (await db.query('book_meta')).single['database_version'],
+        userDataDbVersion,
+      );
+      await db.close();
+
+      // 版本回退后再开一次：`CREATE TABLE IF NOT EXISTS` 幂等，书签不丢。
+      final againRaw = await databaseFactory.openDatabase(
+        path,
+        options: OpenDatabaseOptions(singleInstance: false),
+      );
+      await againRaw.execute('PRAGMA user_version = 26');
+      await againRaw.close();
+      final reopened = await BookDb.open(bookUuid: 'b1', pathOverride: path);
+      expect((await reopened.bookmarks.list()).single.description, '好段落');
+      await reopened.close();
     });
 
     test('封面列：新书为 NULL，写入能读回，清空回到 NULL', () async {

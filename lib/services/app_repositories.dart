@@ -1,5 +1,6 @@
 import '../database/book_db_pool.dart';
 import '../repositories/book_repository.dart';
+import '../repositories/bookmark_repository.dart';
 import '../repositories/mod_repository.dart';
 import '../repositories/round_repository.dart';
 import '../repositories/world_book_repository.dart';
@@ -19,6 +20,7 @@ class AppRepositories {
     required this.rounds,
     required this.worldBook,
     required this.mod,
+    required this.bookmark,
   });
 
   final AppStores stores;
@@ -26,6 +28,7 @@ class AppRepositories {
   final RoundRepository rounds;
   final WorldBookRepository worldBook;
   final ModRepository mod;
+  final BookmarkRepository bookmark;
 
   static AppRepositories? _instance;
 
@@ -56,6 +59,7 @@ class AppRepositories {
       rounds: RoundRepository(books: resolved.books),
       worldBook: WorldBookRepository(books: resolved.books),
       mod: ModRepository(mods: resolved.mods, books: resolved.books),
+      bookmark: BookmarkRepository(books: resolved.books),
     );
     // 旧版本删除书只打墓碑、不删文件：启动时清一次本机残留（墓碑保留）。
     // 云端旧代由下一次数据面同步整理（只留最新一代）；这里失败不阻塞启动。

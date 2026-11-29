@@ -26,7 +26,10 @@ const int backupDigestVersion = 1;
 /// - `meta` / `book_meta` 的 `master_uuid` 与 `database_version`：身份与镜像值；
 /// - `raw_response`：当前恒空，但它是内容列，参与哈希更安全（将来会填）；
 /// - `mods` 的 v26 三个新列**值为空时完全不出现在哈希里**（见
-///   [_DigestTable.omitIfEmpty]）：加列不升版本、也不让升级首同步凭空制造冲突。
+///   [_DigestTable.omitIfEmpty]）：加列不升版本、也不让升级首同步凭空制造冲突；
+/// - `bookmarks.created_at`（书签创建时间）；并且 `bookmarks` 空表或缺表时
+///   **整张表连同表头跳过**（见 [_DigestTable.skipIfEmpty]）：升级前后没有书签的
+///   书摘要必须逐字节一致，否则每本书都会被判成“本地改过”重推一遍。
 ///
 /// 为什么必须排除时间戳：每台设备每次保存都会刷新 `updated_at`，
 /// 如果它进摘要，两台设备会永远觉得对方"又改了"，无限互推代数。
@@ -152,6 +155,17 @@ class BackupDigest {
           ],
           orderBy: ['uuid'],
         ),
+        // 书签：uuid + 描述算内容，创建时间不算。
+        //
+        // `skipIfEmpty` 是关键：v26 及更早的库根本没有这张表，空表与缺表都
+        // **整段跳过**，这样升级后没有任何书签的书摘要与升级前逐字节一致，
+        // 不会把所有书重推一遍（也就不用升 `backupDigestVersion`）。
+        _DigestTable(
+          table: 'bookmarks',
+          columns: ['uuid', 'description'],
+          orderBy: ['uuid'],
+          skipIfEmpty: true,
+        ),
       ]);
 
   static Future<String> _compute(
@@ -163,10 +177,16 @@ class BackupDigest {
     final input = sha256.startChunkedConversion(sink);
     input.add(utf8.encode('$backupDigestVersion|${unit.unitKey}\n'));
     for (final spec in tables) {
-      input.add(utf8.encode('## ${spec.table}\n'));
       // 列可能还不存在（例如升级前从未打开过的 v25 文件被同步读到）：
       // 缺列等价于「空值」，与 `omitIfEmpty` 的处理口径一致。
       final existing = await _columnsOf(db, spec.table);
+      // 空表 / 缺表整段跳过：目前只有 bookmarks 用（见其声明处的说明）。
+      // 必须连同表头一起跳过，否则“没有书签”的旧库与新库会算出不同摘要。
+      if (spec.skipIfEmpty &&
+          (existing.isEmpty || await _isEmpty(db, spec.table))) {
+        continue;
+      }
+      input.add(utf8.encode('## ${spec.table}\n'));
       final rows = await db.rawQuery(spec.sqlFor(existing));
       for (final row in rows) {
         final payload = spec.omitIfEmpty.isEmpty
@@ -182,6 +202,12 @@ class BackupDigest {
     }
     input.close();
     return sink.value.toString();
+  }
+
+  /// 表里是否一行都没有（`skipIfEmpty` 用；缺表时调用方已在前面拦下）。
+  static Future<bool> _isEmpty(DatabaseExecutor db, String table) async {
+    final rows = await db.rawQuery('SELECT 1 FROM "$table" LIMIT 1');
+    return rows.isEmpty;
   }
 
   /// 表的实际列名集合（`PRAGMA table_info`，只用来容忍缺列）。
@@ -206,6 +232,7 @@ class _DigestTable {
     this.deletedColumn,
     this.orderBy = const [],
     this.omitIfEmpty = const [],
+    this.skipIfEmpty = false,
   });
 
   /// 表名。
@@ -225,6 +252,13 @@ class _DigestTable {
   /// 用途：加列不升 `backupDigestVersion` 也不制造冲突——旧行本来就没有这些值，
   /// 让"空"等价于"不存在"。缺列（老快照）同样按不存在处理。
   final List<String> omitIfEmpty;
+
+  /// 整表为空（或表不存在）时**连同表头一起跳过**。
+  ///
+  /// 用途：给后来新增的整张表用。这样“没有这张表 / 表是空的”算出的摘要与
+  /// 加表之前逐字节一致，升级首同步不会平白把所有书重推一遍。
+  /// 其它表必须保持默认 `false`——否则“空表”与“旧算法”的摘要会变。
+  final bool skipIfEmpty;
 
   /// 该键值是否属于「空值省略」。
   bool isEmptyOmitted(String? key, Object? value) =>

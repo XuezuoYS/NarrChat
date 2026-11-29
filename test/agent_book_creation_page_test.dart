@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:narrchat/models/world_book_entry.dart';
 import 'package:narrchat/providers/ai_settings_provider.dart';
 import 'package:narrchat/providers/book_provider.dart';
+import 'package:narrchat/providers/bookmark_provider.dart';
 import 'package:narrchat/providers/cloud_sync_provider.dart';
 import 'package:narrchat/providers/experimental_settings_provider.dart';
 import 'package:narrchat/providers/mod_provider.dart';
@@ -89,6 +90,10 @@ void main() {
               rounds: stack.repos.rounds,
               books: stack.repos.books,
             ),
+          ),
+          ChangeNotifierProvider(
+            create: (_) =>
+                BookmarkProvider(repository: stack.repos.bookmark),
           ),
           ChangeNotifierProvider(create: (_) => SidebarProvider()),
           ChangeNotifierProvider<CloudSyncProvider>.value(value: cloud),

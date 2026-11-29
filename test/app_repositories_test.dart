@@ -46,7 +46,7 @@ void main() {
     expect(() => AppRepositories.instance, throwsStateError);
   });
 
-  test('initialize 组装出四个仓库，reset 后释放', () async {
+  test('initialize 组装出五个仓库，reset 后释放', () async {
     final paths = makePaths();
     final stores = await AppStores.openAt(paths);
     final repos = await AppRepositories.initialize(stores: stores);
@@ -55,6 +55,7 @@ void main() {
     expect(identical(AppRepositories.instance, repos), isTrue);
     expect(await repos.books.listBooks(), isEmpty);
     expect(await repos.mod.listMods(), isEmpty);
+    expect(await repos.bookmark.list(''), isEmpty);
     expect(repos.bookPool, same(stores.books));
 
     await AppRepositories.reset();

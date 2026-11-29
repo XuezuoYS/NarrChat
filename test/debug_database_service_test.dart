@@ -89,6 +89,7 @@ void main() {
         'branches',
         'world_book_entries',
         'use_mods',
+        'bookmarks',
       ]),
     );
   });

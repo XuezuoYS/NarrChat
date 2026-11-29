@@ -30,6 +30,7 @@ import '../models/round.dart';
 import '../models/round_send_intent.dart';
 import '../providers/ai_settings_provider.dart';
 import '../providers/book_provider.dart';
+import '../providers/bookmark_provider.dart';
 import '../providers/cloud_sync_provider.dart';
 import '../providers/experimental_settings_provider.dart';
 import '../providers/round_provider.dart';
@@ -53,6 +54,7 @@ import '../widgets/anchored_popup.dart';
 import '../widgets/app_menu.dart';
 import '../widgets/app_notice_overlay.dart';
 import '../widgets/brand_logo.dart';
+import '../widgets/bookmark_dialogs.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/composer_input_mode.dart';
 import '../widgets/copy_chain_dialog.dart';
@@ -75,6 +77,7 @@ import '../widgets/sidebar_resize_divider.dart';
 import '../widgets/streaming_markdown.dart';
 import '../widgets/text_field_context_menu.dart';
 import 'book_settings_screen.dart';
+import 'bookmarks_page.dart';
 import 'settings_screen.dart';
 
 /// 宽屏（桌面端）断点：宽度 ≥ 此值时使用左右双栏布局。
@@ -573,6 +576,8 @@ class _ChatScreenState extends State<ChatScreen>
       final book = context.read<BookProvider>().currentBook;
       if (book == null) return;
       context.read<WorldBookProvider>().loadEntries(book.uuid);
+      // 书签轻量列表：右键菜单判重 + 顶栏角标。
+      context.read<BookmarkProvider>().load(book.uuid);
       // 全自动同步节点之一：进入书籍时拉取/推送变更（非自动模式内部忽略）。
       context.read<CloudSyncProvider>().triggerSync();
     });
@@ -2385,6 +2390,8 @@ class _ChatScreenState extends State<ChatScreen>
     ).then((value) {
       if (value == null || !mounted) return;
       switch (value) {
+        case 'bookmark':
+          _addOrEditBookmark(round);
         case 'edit':
           _showEditTextDialog(
             title: '编辑正文（第 ${round.roundIndex} 轮）',
@@ -2433,7 +2440,21 @@ class _ChatScreenState extends State<ChatScreen>
   List<PopupMenuEntry<String>> _buildMenuItems(Round round, bool isAi) {
     final canFork =
         isAi && !round.isError && !context.read<RoundProvider>().isSending;
+    // 错误代没有 AI 回复可收藏，不提供书签入口；已加书签时首项变「编辑书签」。
+    final canBookmark = isAi && !round.isError;
+    final bookmarked = canBookmark &&
+        context.read<BookmarkProvider>().isBookmarked(round.uuid);
     return <PopupMenuEntry<String>>[
+      if (canBookmark)
+        PopupMenuItem(
+          value: 'bookmark',
+          child: AppMenuAction(
+            icon: bookmarked
+                ? Icons.bookmark_outline
+                : Icons.bookmark_add_outlined,
+            label: bookmarked ? '编辑书签' : '添加书签',
+          ),
+        ),
       if (isAi) ...[
         const PopupMenuItem(
           value: 'edit',
@@ -2529,6 +2550,57 @@ class _ChatScreenState extends State<ChatScreen>
     Clipboard.setData(ClipboardData(text: text));
     if (mounted) {
       context.notices.success('已复制', dwell: const Duration(seconds: 1));
+    }
+  }
+
+  /// 右键菜单「添加书签 / 编辑书签」：描述对话框 → 落库 → 同步。
+  ///
+  /// 已加书签时打开同一个对话框并预填原描述（同一代只有一条书签）。
+  Future<void> _addOrEditBookmark(Round round) async {
+    final book = context.read<BookProvider>().currentBook;
+    if (book == null) return;
+    final bookmarks = context.read<BookmarkProvider>();
+    final existing = bookmarks.bookmarkOf(round.uuid);
+    final description = await showBookmarkDescriptionDialog(
+      context,
+      title: existing == null
+          ? '添加书签（第 ${round.roundIndex} 轮）'
+          : '编辑书签（第 ${round.roundIndex} 轮）',
+      initial: existing?.description ?? '',
+    );
+    if (!mounted || description == null) return;
+    final result = await bookmarks.save(
+      bookUuid: book.uuid,
+      generationUuid: round.uuid,
+      description: description,
+    );
+    if (!mounted) return;
+    if (!result.ok) {
+      context.notices.error('书签保存失败：${result.error}');
+      return;
+    }
+    context.notices.success(result.inserted ? '已添加书签' : '已更新书签');
+  }
+
+  /// 打开书签页；用户在页内点了跳转就把对话区定位到那一轮。
+  ///
+  /// 激活 / 切分支已由书签页完成，这里只需等新链落到界面再定位；拿到落点前
+  /// 整页可能有重建，因此 `endOfFrame` 与拷贝链跳转用同一套时序。
+  Future<void> _openBookmarks(Book book) async {
+    final roundIndex = await BookmarksPage.open(
+      context,
+      bookUuid: book.uuid,
+      bookTitle: book.title,
+    );
+    if (!mounted || roundIndex == null) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    // 跳到历史位置 = 用户主动离开底部，后续新内容不再自动跟随。
+    _userScrolledAway = true;
+    final moved = await _chatLocator.jumpToRound(roundIndex);
+    if (!mounted) return;
+    if (!moved) {
+      context.notices.warning('未能定位到第 $roundIndex 轮');
     }
   }
 
@@ -3015,12 +3087,28 @@ class _ChatScreenState extends State<ChatScreen>
       titleTrailing: _buildBranchEntry(book),
       titleTrailingMaxWidthRatio: _kBranchEntryMaxWidthRatio,
       actions: [
-        if (book != null)
+        if (book != null) ...[
+          Consumer<BookmarkProvider>(
+            builder: (context, bookmarks, _) {
+              final count = bookmarks.bookmarks.length;
+              return IconButton(
+                key: const ValueKey('chat-bookmark-entry'),
+                icon: Badge(
+                  isLabelVisible: count > 0,
+                  label: Text(count > 99 ? '99+' : '$count'),
+                  child: const Icon(Icons.bookmark_border, size: 20),
+                ),
+                tooltip: '书签',
+                onPressed: () => _openBookmarks(book),
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.book_outlined),
             tooltip: '书籍设置',
             onPressed: () => BookSettingsScreen.open(context, book: book),
           ),
+        ],
         IconButton(
           icon: const Icon(Icons.settings_outlined),
           tooltip: '设置',

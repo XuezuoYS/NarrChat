@@ -9,6 +9,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'providers/ai_settings_provider.dart';
 import 'providers/book_provider.dart';
+import 'providers/bookmark_provider.dart';
 import 'providers/cloud_sync_provider.dart';
 import 'providers/experimental_settings_provider.dart';
 import 'providers/mod_provider.dart';
@@ -97,6 +98,10 @@ Future<void> main() async {
   );
   final modProvider = ModProvider(cloudSyncProvider: cloudSyncProvider)
     ..loadUserMods();
+  // 书签：按书加载，增删改会触发全自动同步。
+  final bookmarkProvider = BookmarkProvider(
+    cloudSyncProvider: cloudSyncProvider,
+  );
   // 生成完成系统通知：生成任务成功完成且用户不在该书 chat 页时弹出系统通知，
   // 点击通知进入对应书 chat 页；进入该书 chat 页则自动删除通知。
   // 通知后端提为局部实例，与「检查更新失败」通知共用同一已初始化插件。
@@ -126,6 +131,7 @@ Future<void> main() async {
     await modProvider.loadUserMods();
     await worldBookProvider.reloadCurrent();
     await roundProvider.reloadCurrent();
+    await bookmarkProvider.reloadCurrent();
   };
   // 冲突提示：同步中检出「PK 判不了」的冲突时弹三选一；选「冲突决策」后
   // 本轮结束自动打开冲突决策页。应用在后台 / 首帧前拿不到 Navigator 时静默跳过，
@@ -163,6 +169,7 @@ Future<void> main() async {
       worldBookProvider: worldBookProvider,
       modProvider: modProvider,
       roundProvider: roundProvider,
+      bookmarkProvider: bookmarkProvider,
       notificationSettingsProvider: notificationSettingsProvider,
       navigatorKey: notificationService.navigatorKey,
       navigatorObservers: [notificationService.routeObserver],
@@ -224,6 +231,7 @@ class NarrChatApp extends StatelessWidget {
   final WorldBookProvider worldBookProvider;
   final ModProvider modProvider;
   final RoundProvider roundProvider;
+  final BookmarkProvider bookmarkProvider;
   final NotificationSettingsProvider notificationSettingsProvider;
   final GlobalKey<NavigatorState> navigatorKey;
   final List<NavigatorObserver> navigatorObservers;
@@ -242,6 +250,7 @@ class NarrChatApp extends StatelessWidget {
     required this.worldBookProvider,
     required this.modProvider,
     required this.roundProvider,
+    required this.bookmarkProvider,
     required this.notificationSettingsProvider,
     required this.navigatorKey,
     required this.navigatorObservers,
@@ -261,6 +270,7 @@ class NarrChatApp extends StatelessWidget {
         ChangeNotifierProvider.value(value: worldBookProvider),
         ChangeNotifierProvider.value(value: modProvider),
         ChangeNotifierProvider.value(value: roundProvider),
+        ChangeNotifierProvider.value(value: bookmarkProvider),
         ChangeNotifierProvider.value(value: notificationSettingsProvider),
         ChangeNotifierProvider(create: (_) => SidebarProvider()),
         Provider<ImageImportService>(create: (_) => PickerImageImportService()),

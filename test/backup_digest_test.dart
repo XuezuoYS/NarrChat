@@ -6,6 +6,7 @@ import 'package:narrchat/database/library_store.dart';
 import 'package:narrchat/database/mods_store.dart';
 import 'package:narrchat/database/sqflite_desktop.dart';
 import 'package:narrchat/models/book_meta.dart';
+import 'package:narrchat/models/bookmark.dart';
 import 'package:narrchat/models/branch.dart';
 import 'package:narrchat/models/mod.dart';
 import 'package:narrchat/models/round_generation.dart';
@@ -68,6 +69,7 @@ void main() {
       await dump('branches', 'branch_uuid ASC'),
       await dump('world_book_entries', 'uuid ASC'),
       await dump('use_mods', 'mod_uuid ASC'),
+      await dump('bookmarks', 'uuid ASC'),
     ].join('\n');
   }
 
@@ -164,6 +166,98 @@ void main() {
       await db2.close();
       expect(after, before, reason: '看哪个分支是本机状态，不是内容');
     });
+  });
+
+  test('没有书签：缺表与空表摘要一致（升级后不会把每本书重推一遍）', () async {
+    final dir = newTempDir('digest_bookmarks_empty_');
+    final path = p.join(dir, 'narrbook_b1.db');
+    final book = await BookDb.create(meta: meta('b1'), pathOverride: path);
+    await book.rounds.insert(gen('g1', 1, using: true));
+    await book.close();
+
+    final db1 = await openDb(path);
+    final emptyDigest = await BackupDigest.ofBook(BackupUnit.book('b1'), db1);
+    await db1.close();
+
+    // 模拟 v26：没有 bookmarks 表。
+    final raw = await openDb(path);
+    await raw.execute('DROP TABLE bookmarks');
+    await raw.close();
+
+    final db2 = await openDb(path);
+    final missingDigest = await BackupDigest.ofBook(BackupUnit.book('b1'), db2);
+    await db2.close();
+
+    expect(
+      missingDigest,
+      emptyDigest,
+      reason: '空表 / 缺表必须整段跳过，否则升级首同步每本书都会被判成“本地改过”',
+    );
+  });
+
+  test('书签：内容改变摘要，创建时间不影响；删光回到原摘要', () async {
+    final dir = newTempDir('digest_bookmarks_');
+    final path = p.join(dir, 'narrbook_b1.db');
+    final book = await BookDb.create(meta: meta('b1'), pathOverride: path);
+    await book.rounds.insert(gen('g1', 1, using: true));
+    await book.close();
+
+    final db = await openDb(path);
+    final before = await BackupDigest.ofBook(BackupUnit.book('b1'), db);
+    await db.close();
+
+    // 加一条空描述书签：行本身参与摘要。
+    final added = await BookDb.open(bookUuid: 'b1', pathOverride: path);
+    await added.bookmarks.upsert(
+      Bookmark(uuid: 'g1', createdAt: DateTime.utc(2026, 1, 1)),
+    );
+    await added.close();
+
+    final db2 = await openDb(path);
+    final withBookmark = await BackupDigest.ofBook(BackupUnit.book('b1'), db2);
+    await db2.close();
+    expect(withBookmark, isNot(before), reason: '多了一条书签就是内容变化');
+
+    // 创建时间不进摘要：改它摘要必须一模一样。
+    final raw = await openDb(path);
+    await raw.update(
+      'bookmarks',
+      {'created_at': '2030-01-01T00:00:00.000Z'},
+      where: 'uuid = ?',
+      whereArgs: ['g1'],
+    );
+    await raw.close();
+
+    final db3 = await openDb(path);
+    final retimed = await BackupDigest.ofBook(BackupUnit.book('b1'), db3);
+    await db3.close();
+    expect(retimed, withBookmark, reason: '创建时间是展示信息，不是内容');
+
+    // 改描述：摘要变化。
+    final edited = await BookDb.open(bookUuid: 'b1', pathOverride: path);
+    await edited.bookmarks.upsert(
+      Bookmark(
+        uuid: 'g1',
+        createdAt: DateTime.utc(2030, 1, 1),
+        description: '很好的一段',
+      ),
+    );
+    await edited.close();
+
+    final db4 = await openDb(path);
+    final changed = await BackupDigest.ofBook(BackupUnit.book('b1'), db4);
+    await db4.close();
+    expect(changed, isNot(withBookmark));
+
+    // 删光书签：回到“没有书签”那版摘要。
+    final removed = await BookDb.open(bookUuid: 'b1', pathOverride: path);
+    await removed.bookmarks.delete('g1');
+    await removed.close();
+
+    final db5 = await openDb(path);
+    final restored = await BackupDigest.ofBook(BackupUnit.book('b1'), db5);
+    await db5.close();
+    expect(restored, before);
   });
 
   test('正文变化改变摘要', () async {

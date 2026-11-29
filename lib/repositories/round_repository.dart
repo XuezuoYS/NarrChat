@@ -227,6 +227,22 @@ class RoundRepository {
     await db.rounds.setUsing(generationUuid);
   }
 
+  /// 书签跳转的激活：切到 [branchUuid]，并把 [path]（旧 → 新，含目标代）
+  /// 整条路径设为组内选中。
+  ///
+  /// 只改“看哪一代 / 看哪个分支”的本机状态：不刷新 `book_meta.updated_at`，
+  /// 也不触发云备份（与切版本 / 切分支同口径）。重复调用幂等。
+  Future<void> activateGenerationPath({
+    required String bookUuid,
+    required String branchUuid,
+    required List<String> path,
+  }) async {
+    if (bookUuid.isEmpty || path.isEmpty) return;
+    final db = await books.open(bookUuid);
+    await db.branches.setWorking(branchUuid);
+    await db.rounds.activateChain(path);
+  }
+
   /// 删除一代（连同它的后代子树），组内选中回落到相邻存活代。
   Future<RoundMutation> deleteGeneration({
     required String bookUuid,

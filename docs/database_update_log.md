@@ -3,7 +3,53 @@
 > 本文件只记**数据结构**的变更。功能层面的更新见 `update_log.md`。
 > R2 及更早的账号在 [`docs/old/database_update_log_r2.md`](old/database_update_log_r2.md)。
 
-## schema 26 —— Mod 提示词七通道（当前）
+## schema 27 —— 书签（当前）
+
+`user_data` 下四个库的版本从 26 升到 27。
+
+### 新增表
+
+书库 `narrbook_<uuid>.db` 新增：
+
+```sql
+CREATE TABLE bookmarks (
+  uuid        TEXT PRIMARY KEY,
+  created_at  TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT ''
+)
+```
+
+- `uuid` = 被标记的 `round_stack.uuid`；一代至多一条；
+- 不建外键、不级联：删轮 / 删代 / 删分支后书签保留，界面提示「书签对应的行不存在」
+  并让用户删；
+- 不建额外索引（主键查行；列表是一次扫描 + 主键连接）。
+
+### 迁移
+
+- 书库打开时若 `user_version < 27`，执行 `CREATE TABLE IF NOT EXISTS bookmarks`；
+  `IF NOT EXISTS` 幂等，版本回退后再升不会报错。
+- 目录库 / Mod 库没有新表，只把 `database_version` 镜像写成 27。
+- 不迁移旧数据：老版本没有书签概念，升级后书签表为空。
+
+### 行为变化
+
+- **摘要**：`bookmarks` 的 `uuid` + `description` 参与书籍内容摘要，`created_at` 不参与。
+  **空表或缺表时整张表（连同表头）跳过**——升级后没有书签的书摘要与 v26 逐字节
+  一致，不会把每本书重推一遍（因此不升 `backupDigestVersion`）。
+- **同步触发**：加书签、改描述、删书签都会刷新 `book_meta.updated_at` 并触发云备份。
+- **跳转激活**：把目标代与整条祖先路径设为选中（必要时切分支），只改 `is_using` /
+  `branch_working`，不刷新时间、不触发同步。
+- **跨版本**：27 的库文件被 26 及更早版本打开时会被降级守卫拒绝（与以往升版一致），
+  建议两端一起升级；旧版本不认 `bookmarks` 表，摘要口径也不同。
+
+### 测试
+
+`v3_schema_test.dart`（建表 / v26→v27 幂等升级）、`backup_digest_test.dart`
+（空表与缺表摘要一致、书签内容参与摘要、创建时间不影响）、`bookmark_repository_test.dart`、
+`bookmark_jump_test.dart`、`bookmark_provider_test.dart`、`bookmark_page_test.dart`、
+`chat_bookmark_menu_test.dart`。
+
+## schema 26 —— Mod 提示词七通道（上一版）
 
 `user_data` 下四个库的版本从 25 升到 26。
 

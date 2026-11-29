@@ -1,4 +1,5 @@
 import '../models/book_meta.dart';
+import '../models/bookmark.dart';
 import '../models/branch.dart';
 import '../models/round_generation.dart';
 import '../models/world_book_row.dart';
@@ -75,6 +76,12 @@ abstract class RoundStore {
   /// 组内选中切换：同组其它代置 0，[uuid] 置 [isUsing]（默认设为选中）。
   Future<void> setUsing(String uuid, {bool isUsing = true});
 
+  /// 把一组代都设为组内选中（书签跳转激活整条祖先路径用）。
+  ///
+  /// 单事务、幂等：每一代都按自己的组清掉兄弟代。**不**刷新
+  /// `book_meta.updated_at`（“看哪一代”不是内容变更，与 [setUsing] 同口径）。
+  Future<void> activateChain(Iterable<String> uuids);
+
   /// 物理删除；不级联，子树由服务层决定。
   Future<void> delete(Iterable<String> uuids);
 
@@ -133,6 +140,24 @@ abstract class UseModStore {
   Future<void> replaceAll(List<UseModRow> rows);
 }
 
+/// 书签（`bookmarks`，一行 = 给某一“代”加的书签）。
+abstract class BookmarkStore {
+  /// 轻量列表：只有书签自身，供对话页判断“这一代是否已加书签”。
+  Future<List<Bookmark>> list();
+
+  /// 详细列表：连接 `round_stack` / `branches`，按轮次升序；
+  /// 对应行已不存在的书签排在最后（[BookmarkEntry.exists] 为 false）。
+  Future<List<BookmarkEntry>> listEntries();
+
+  /// 新增或只改描述。返回 `true` = 新增，`false` = 原已有行。
+  ///
+  /// 编辑描述**保留**首次创建时间；写库同事务刷新 `book_meta.updated_at`。
+  Future<bool> upsert(Bookmark bookmark);
+
+  /// 物理删除；行不存在时什么都不做（也不刷新 `updated_at`）。
+  Future<void> delete(String uuid);
+}
+
 /// 单本书的存储门面。
 ///
 /// 这是**唯一**接触单本书库的入口：provider 只依赖本接口，测试可注入替身，
@@ -149,6 +174,8 @@ abstract class BookStore {
   WorldBookStore get worldBook;
 
   UseModStore get useMods;
+
+  BookmarkStore get bookmarks;
 
   Future<void> close();
 }

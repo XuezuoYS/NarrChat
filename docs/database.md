@@ -1,4 +1,4 @@
-# 数据库（R3，schema 26）
+# 数据库（R3，schema 27）
 
 > 本文是当前数据库设计指南。上一个版本（单库 `narrchat.db`）已归档到
 > [`docs/old/database_r2.md`](old/database_r2.md)。
@@ -21,7 +21,7 @@ R3 随 v3.0 做破坏性更新，升级后的结构不能交给 1.x / 2.x 使用
   `lib/utils/timestamp_format.dart`，不要自行拼接，也不要用 `datetime()` / `strftime()`
   参与索引查询。
 - 布尔一律用 INTEGER 的 `0` / `1`，并声明 `NOT NULL`。
-- `user_data/` 下各库共用 `PRAGMA user_version = 26`；`local_config/` 下各库独立管理版本。
+- `user_data/` 下各库共用 `PRAGMA user_version = 27`；`local_config/` 下各库独立管理版本。
   `meta` / `book_meta` 里的 `database_version` 只是迁移后写入的调试镜像，不能用来判断版本。
   库版本**高于**当前应用支持的版本时直接拒绝打开（不静默降级，见 `openAppDatabase`）。
 - 索引按实际查询在 DDL 中建设和调整，本文不逐项列索引。
@@ -33,7 +33,7 @@ R3 随 v3.0 做破坏性更新，升级后的结构不能交给 1.x / 2.x 使用
 user_data/                          ← 用户数据（会云备份）
   narrchat_library.db               目录库：书籍身份 + 墓碑 + master uuid
   narrchat_mods.db                  Mod 库：用户自定义 Mod
-  books/narrbook_<book_uuid>.db     每本书一个库：设置 / 轮次 / 分支 / 世界书 / 启用 Mod
+  books/narrbook_<book_uuid>.db     每本书一个库：设置 / 轮次 / 分支 / 书签 / 世界书 / 启用 Mod
   img/                              图片（内容寻址：<sha256>.<ext>）
 
 local_config/local_db/              ← 本地数据（不云备份）
@@ -57,6 +57,7 @@ local_config/local_db/              ← 本地数据（不云备份）
 | 书名、分类、创建与更新时间、书籍设置 | 书库的 `book_meta` | **书库**（目录与缓存跟它对齐） |
 | 列表页显示用的行 | `library_cache.book_index` | 副本，丢了能重建 |
 | 轮次、分支、世界书、启用的 Mod | 对应书库 | 书库 |
+| 书签 | 对应书库的 `bookmarks` | 书库 |
 | 用户自定义 Mod | `narrchat_mods.db` | Mod 库 |
 
 缓存是**纯副本**，不能把缓存值反向写成信源。`listBooks` 发现“目录里有、缓存里没有”时，
@@ -135,7 +136,7 @@ local_config/local_db/              ← 本地数据（不云备份）
 | `title` | TEXT | NOT NULL | **书名信源**；同步展示或同名匹配不作身份判断 |
 | `category` | TEXT | DEFAULT `''` | 分类 |
 | `created_at` | TEXT | NOT NULL | 创建时间 |
-| `updated_at` | TEXT | NOT NULL | 设置、轮次等内容变更时刷新 |
+| `updated_at` | TEXT | NOT NULL | 设置、轮次、书签等内容变更时刷新 |
 | `base_setting` | TEXT | DEFAULT `''` | 基础设定 |
 | `writing_requirements` | TEXT | DEFAULT `''` | 文笔要求 |
 | `writing_style` | TEXT | DEFAULT `''` | 文笔参考范文 |
@@ -244,6 +245,28 @@ Token 统计卡只显示主模型；否则分别显示主模型 / 子模型 / �
 默认分支不落此表，固定使用 `branch_uuid = ''`，不可删除或重命名。`branch_working` 是本机会话状态，
 不进同步摘要。
 
+#### `bookmarks`
+
+用户给某一“代”加的书签。按书存，所以表里没有 `book_uuid` 列；`uuid` 就是在本书
+`round_stack` 里查轮次 / 代次 / 正文的那把钥匙。
+
+| 列 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `uuid` | TEXT | PK | 被标记的 `round_stack.uuid`；同一代至多一条 |
+| `created_at` | TEXT | NOT NULL | 书签创建时间（UTC，定长格式）；编辑描述不改它 |
+| `description` | TEXT | NOT NULL DEFAULT `''` | 用户备注，可为空串；超长在写入前截断 |
+
+- **不建外键、不级联删除**：删轮 / 删代 / 删分支后书签行保留，书签页提示
+  「书签对应的行不存在」并提供删除。这样误删之后仍有记录可查，也不会让同步因为
+  外键失败。
+- 一跳转就把“这一代”重新放回活动链：必要时切到目标分支，并把它和整条祖先路径
+  设为组内选中；只改 `is_using` / `branch_working`，不刷新 `updated_at`、不触发云备份。
+  确认框会逐条列出被改动的轮（当前第 x 代 → 书签第 y 代）。
+- 增、改描述、删都算内容变更：刷新 `book_meta.updated_at` 并触发云备份。
+- 摘要里只算 `uuid` + `description`；`created_at` 是展示信息，不进摘要。
+  `bookmarks` 表为空或缺表时**整表不参与摘要**，所以升级后没有书签的书摘要与 v26
+  逐字节一致，不会平白重推一遍。
+
 ## 轮次与分支行为
 
 ### 轮、代与活动链
@@ -311,9 +334,9 @@ Token 统计卡只显示主模型；否则分别显示主模型 / 子模型 / �
 **2. 刷新 `updated_at` ⟺ 触发云备份。**
 
 只有这两种状态：要么都做（改设置 / 插轮 / 改正文 / 改提问 / 删轮 / 建改名删分支 /
-改世界书 / 改 Mod），要么都不做（切版本 / 切分支——它们只改 `is_using` 与
-`branch_working`，不产生新内容）。破坏这个等价关系，就会出现“改了没上云”或
-“没改也疯狂同步”。
+改世界书 / 改 Mod / 加删书签 / 改书签描述），要么都不做（切版本 / 切分支 /
+激活书签对应代——它们只改 `is_using` 与 `branch_working`，不产生新内容）。破坏这个
+等价关系，就会出现“改了没上云”或“没改也疯狂同步”。
 
 ## 不用 WAL
 
@@ -338,6 +361,11 @@ Token 统计卡只显示主模型；否则分别显示主模型 / 子模型 / �
 - `round_stack` 的四个 `subagent_*` 列是**展示统计元数据**，刻意不参与摘要：
   加列不升 `backupDigestVersion`，避免升级后首次同步对每个单元弹摘要版本冲突；
   统计会随书库快照正常上传，只是不单独作为“内容变了”的依据。
+- `bookmarks` 只把 `uuid` + `description` 算进摘要，`created_at` 不算；**空表或缺表
+  时整张表（连同表头）跳过**。这样 v26 老库升级后“没有书签”的摘要与升级前逐字节
+  一致，不会把所有书重推一遍；一旦有了书签，摘要才会变化。
+- 书签的增删改会刷新 `book_meta.updated_at` 并触发云备份；跳转激活只改选中代，
+  属于“看哪一代”，不刷新时间、不触发同步。
 - `mods` 的三个提示词新列（`system_must` / `system_setting` / `system_writing_style`）
   采用同一思路但更严格：**值为空时整列不进哈希**，所以「升级后新列还是空的」与
   「升级前根本没有这一列」算出的摘要逐字节一致，升级首同步不会凭空冲突。

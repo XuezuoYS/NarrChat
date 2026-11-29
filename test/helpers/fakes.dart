@@ -16,6 +16,7 @@ import 'package:narrchat/providers/ai_settings_provider.dart';
 import 'package:narrchat/providers/cloud_sync_provider.dart';
 import 'package:narrchat/providers/experimental_settings_provider.dart';
 import 'package:narrchat/repositories/book_repository.dart';
+import 'package:narrchat/repositories/bookmark_repository.dart';
 import 'package:narrchat/repositories/mod_repository.dart';
 import 'package:narrchat/repositories/round_repository.dart';
 import 'package:narrchat/repositories/world_book_repository.dart';
@@ -101,6 +102,7 @@ class TestStack {
       rounds: RoundRepository(books: stores.books),
       worldBook: WorldBookRepository(books: stores.books),
       mod: ModRepository(mods: stores.mods, books: stores.books),
+      bookmark: BookmarkRepository(books: stores.books),
     );
     return TestStack._(stores: stores, repos: repos, rootDir: root);
   }
@@ -274,9 +276,25 @@ class TestStack {
     return seeded;
   }
 
-  /// 建一条世界书条目，返回 uuid。
-  Future<String> seedWorldBookEntry(
+  /// 给某一代加一条书签（测试预置用），返回是否新增。
+  ///
+  /// [createdAt] 可注入，便于验证排序 / “编辑不改创建时间”。
+  Future<bool> seedBookmark(
     String bookUuid, {
+    required String generationUuid,
+    String description = '',
+    DateTime? createdAt,
+  }) {
+    return repos.bookmark.save(
+      bookUuid: bookUuid,
+      generationUuid: generationUuid,
+      description: description,
+      createdAt: createdAt,
+    );
+  }
+
+  /// 建一条世界书条目，返回 uuid。
+  Future<String> seedWorldBookEntry(    String bookUuid, {
     required String keyword,
     String content = '',
     bool isUsing = true,

@@ -6,6 +6,7 @@ import 'package:narrchat/config/chat_route.dart';
 import 'package:narrchat/models/book.dart';
 import 'package:narrchat/providers/ai_settings_provider.dart';
 import 'package:narrchat/providers/book_provider.dart';
+import 'package:narrchat/providers/bookmark_provider.dart';
 import 'package:narrchat/providers/cloud_sync_provider.dart';
 import 'package:narrchat/providers/experimental_settings_provider.dart';
 import 'package:narrchat/providers/notification_settings_provider.dart';
@@ -321,6 +322,10 @@ void main() {
             ChangeNotifierProvider(create: (_) => bookProvider),
             ChangeNotifierProvider(create: (_) => worldBookProvider),
             ChangeNotifierProvider(create: (_) => roundProvider),
+            ChangeNotifierProvider(
+              create: (_) =>
+                  BookmarkProvider(repository: stack.repos.bookmark),
+            ),
             ChangeNotifierProvider(create: (_) => SidebarProvider()),
             // 云同步：ChatScreen 进入书籍时触发自动同步（未配置时忽略）。
             ChangeNotifierProvider(create: (_) => CloudSyncProvider()),
@@ -753,6 +758,10 @@ void main() {
             ChangeNotifierProvider(create: (_) => bookProvider),
             ChangeNotifierProvider(create: (_) => makeWorldBookProvider()),
             ChangeNotifierProvider(create: (_) => roundProvider),
+            ChangeNotifierProvider(
+              create: (_) =>
+                  BookmarkProvider(repository: stack.repos.bookmark),
+            ),
             ChangeNotifierProvider(create: (_) => SidebarProvider()),
             ChangeNotifierProvider(create: (_) => CloudSyncProvider()),
           ],
