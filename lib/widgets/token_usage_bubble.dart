@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import '../models/round.dart';
 import '../models/token_usage.dart';
 import '../utils/formats.dart';
-import 'markdown_preview.dart';
+import 'usage_card_frame.dart';
 
-/// 本轮 Token 计费明细卡（点击 Token 栏弹出，点击卡外关闭）。
+/// 本轮 Token 计费明细卡（由 Token 栏展开的弹层显示，见 `round_usage_popup.dart`）。
 ///
 /// 展示口径：
 /// - **未启用子模型**（`round_stack` 四个子模型字段全 NULL）：只显示主模型；
@@ -13,9 +13,11 @@ import 'markdown_preview.dart';
 /// - 任何缺失值都显示斜体「（无）」，`0` 照常显示为 `0`。
 ///
 /// 每组统计包含：模型名、输入 token、缓存命中输入 token、输出 token、
-/// 缓存命中率与总 token（输入 + 输出）。卡片内文字可选中复制，并与其他
-/// 可选中区域同一套交互（[SelectableTextArea]：鼠标拖拽 / 触屏双击选中后
-/// 自动弹出「复制 / 全选」工具条）。
+/// 缓存命中率与总 token（输入 + 输出）。
+///
+/// 卡片本身只是一块内容：外框（宽度 / 圆角 / 浮起）来自 [UsageCardFrame]，
+/// 与叠在它上面的「正文字数统计」卡同宽；**可选中文字由外层弹层统一提供**
+/// （同一个 `SelectableTextArea` 覆盖两张卡，跨卡连续选中、共用复制工具条）。
 class TokenUsageBubble extends StatelessWidget {
   final Round round;
 
@@ -25,55 +27,43 @@ class TokenUsageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final usage = RoundTokenUsage.of(round);
     final theme = Theme.of(context);
-    return Material(
-      elevation: 6,
-      color: theme.colorScheme.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(12),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: usage.hasSubagent ? 340 : 300),
-        child: SelectableTextArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildHeader(theme, usage),
-                const SizedBox(height: 8),
-                _buildSection(
-                  theme,
-                  usage.main,
-                  sectionKey: const ValueKey('token_usage_main_section'),
-                  showBadge: usage.hasSubagent,
-                ),
-                if (usage.hasSubagent) ...[
-                  const SizedBox(height: 8),
-                  Divider(
-                    height: 1,
-                    color: theme.colorScheme.outlineVariant.withValues(
-                      alpha: 0.6,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  _buildSection(
-                    theme,
-                    usage.subagent!,
-                    sectionKey: const ValueKey('token_usage_subagent_section'),
-                    showBadge: true,
-                  ),
-                  const SizedBox(height: 8),
-                  _buildSection(
-                    theme,
-                    usage.total,
-                    sectionKey: const ValueKey('token_usage_total_section'),
-                    showBadge: true,
-                    highlight: true,
-                  ),
-                ],
-              ],
-            ),
+    return UsageCardFrame(
+      wide: usage.hasSubagent,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildHeader(theme, usage),
+          const SizedBox(height: 8),
+          _buildSection(
+            theme,
+            usage.main,
+            sectionKey: const ValueKey('token_usage_main_section'),
+            showBadge: usage.hasSubagent,
           ),
-        ),
+          if (usage.hasSubagent) ...[
+            const SizedBox(height: 8),
+            Divider(
+              height: 1,
+              color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+            ),
+            const SizedBox(height: 8),
+            _buildSection(
+              theme,
+              usage.subagent!,
+              sectionKey: const ValueKey('token_usage_subagent_section'),
+              showBadge: true,
+            ),
+            const SizedBox(height: 8),
+            _buildSection(
+              theme,
+              usage.total,
+              sectionKey: const ValueKey('token_usage_total_section'),
+              showBadge: true,
+              highlight: true,
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -309,91 +299,4 @@ class TokenUsageBubble extends StatelessWidget {
     TokenUsageRole.subagent => '子模型',
     TokenUsageRole.total => '总计',
   };
-}
-
-/// 在 [context]（Token 栏）旁弹出 [round] 的 Token 用量卡。
-///
-/// 点击卡外任意位置即关闭（透明遮罩拦截，与 Flutter 下拉菜单同机制）；
-/// 卡片优先贴 Token 栏上方，空间不足时翻到下方，并收拢在视口内。
-Future<void> showTokenUsageBubble(
-  BuildContext context, {
-  required Round round,
-}) {
-  final box = context.findRenderObject() as RenderBox?;
-  if (box == null || !box.hasSize) return Future.value();
-  // Overlay 坐标系（= 卡片的摆放坐标系）里的 Token 栏矩形。
-  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
-  final anchor = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
-  return Navigator.of(context)
-      .push(_TokenUsageBubbleRoute(round: round, anchor: anchor));
-}
-
-/// 悬浮卡路由：透明遮罩（点击外部关闭）+ 按 [anchor] 贴边摆放。
-class _TokenUsageBubbleRoute extends PopupRoute<void> {
-  final Round round;
-  final Rect anchor;
-
-  _TokenUsageBubbleRoute({required this.round, required this.anchor});
-
-  @override
-  Color get barrierColor => Colors.transparent;
-
-  @override
-  bool get barrierDismissible => true;
-
-  @override
-  String get barrierLabel => '关闭 Token 用量卡';
-
-  @override
-  Duration get transitionDuration => Duration.zero;
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
-    return CustomSingleChildLayout(
-      delegate: _BubbleLayoutDelegate(anchor: anchor),
-      child: TokenUsageBubble(round: round),
-    );
-  }
-}
-
-/// 卡片摆放：优先贴在 Token 栏上方左对齐，空间不足时翻到下方，
-/// 最后把水平方向收拢进视口（避免贴边时被裁掉）。
-class _BubbleLayoutDelegate extends SingleChildLayoutDelegate {
-  /// 卡片与 Token 栏之间的间距。
-  static const double _gap = 6;
-
-  /// 与视口边缘的安全距离。
-  static const double _margin = 8;
-
-  final Rect anchor;
-
-  const _BubbleLayoutDelegate({required this.anchor});
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      constraints.loosen();
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final maxLeft = size.width - childSize.width - _margin;
-    final left = anchor.left.clamp(
-      _margin,
-      maxLeft < _margin ? _margin : maxLeft,
-    );
-    final above = anchor.top - _gap - childSize.height;
-    if (above >= _margin) return Offset(left, above);
-    final below = anchor.bottom + _gap;
-    if (below + childSize.height + _margin <= size.height) {
-      return Offset(left, below);
-    }
-    return Offset(left, _margin);
-  }
-
-  @override
-  bool shouldRelayout(_BubbleLayoutDelegate oldDelegate) =>
-      oldDelegate.anchor != anchor;
 }

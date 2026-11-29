@@ -3,11 +3,12 @@ import 'package:flutter/material.dart';
 import '../models/round.dart';
 import '../models/token_usage.dart';
 import '../utils/formats.dart';
-import 'token_usage_bubble.dart';
+import 'round_usage_popup.dart';
 
 /// AI 气泡底部的「元信息」胶囊：模型名 + 输入 / 输出 Token。
 ///
-/// **整块可点**：弹出 [TokenUsageBubble] 展示本轮 Token 计费明细。
+/// **整块可点**：展开本轮统计弹卡组（正文字数统计 + Token 计费明细，
+/// 见 [showRoundUsagePopup]）。
 /// 启用子模型时外显 **主 + 子总计**，模型名后加「+ 子模型」，避免少算第二步；
 /// 未启用子模型时行为与旧版完全一致。
 ///
@@ -37,7 +38,7 @@ class TokenUsagePill extends StatelessWidget {
       borderRadius: radius,
       child: InkWell(
         borderRadius: radius,
-        onTap: () => showTokenUsageBubble(context, round: round),
+        onTap: () => showRoundUsagePopup(context, round: round),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           child: Wrap(
