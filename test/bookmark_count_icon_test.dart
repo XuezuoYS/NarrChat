@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:narrchat/theme/app_theme.dart';
 import 'package:narrchat/widgets/bookmark_count_icon.dart';
+import 'package:narrchat/widgets/corner_count_icon.dart';
 
 /// 顶栏书签图标：图标尺寸与其它顶栏图标一致；数字角标在右下角，用**数字字形
 /// 轮廓**把图标挖穿（不是椭圆包边），数字与描边同色；最多 4 位数。
@@ -19,7 +20,7 @@ void main() {
 
   Finder maskOfIcon() => find.descendant(
     of: find.byType(BookmarkCountIcon),
-    matching: find.byType(BookmarkNotchMask),
+    matching: find.byType(GlyphNotchMask),
   );
 
   testWidgets('图标 24dp，与顶栏其它图标同尺寸', (tester) async {
@@ -44,7 +45,7 @@ void main() {
     );
 
     // 数字与描边同色，且没有任何“底色块”垫在数字下面。
-    final iconColor = tester.widget<Icon>(icon).color;
+    final iconColor = IconTheme.of(tester.element(icon)).color;
     final text = tester.widget<Text>(find.text('3'));
     expect(text.style!.color, iconColor);
     expect(
@@ -57,7 +58,7 @@ void main() {
     );
 
     // 缺口用数字字形挖洞，且挖洞位置与可见数字的左上角严格重合。
-    final mask = tester.widget<BookmarkNotchMask>(maskOfIcon());
+    final mask = tester.widget<GlyphNotchMask>(maskOfIcon());
     expect(mask.fillPainter.plainText, '3');
     expect(mask.strokePainter.plainText, '3');
     final maskOrigin = tester.getTopLeft(maskOfIcon());
