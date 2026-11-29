@@ -2,20 +2,21 @@ import '../../../models/round.dart';
 import '../../../utils/memory_entry_format.dart';
 
 /// 状态节区（工具 `section` 参数的合法取值）。
+///
+/// 只包含**由工具维护**的两栏：世界状态与历史（记忆总结）。角色状态与当前时间
+/// 仍随正文携带（角色状态在正文 `## 角色状态` 小节、时间在 `## 当前时间` 小节），
+/// 不在本枚举里。
 enum AgentStateSection {
   worldState,
-  characterState,
   memorySummary;
 
   String get id => switch (this) {
         AgentStateSection.worldState => 'worldState',
-        AgentStateSection.characterState => 'characterState',
         AgentStateSection.memorySummary => 'memorySummary',
       };
 
   String get label => switch (this) {
         AgentStateSection.worldState => '世界状态',
-        AgentStateSection.characterState => '角色状态',
         AgentStateSection.memorySummary => '记忆总结',
       };
 
@@ -90,8 +91,13 @@ typedef _AnchorMatch = ({int start, int end});
 
 /// 本轮 AGENT 生成的状态「工作副本」。
 ///
-/// 以最新一轮快照（[lastRound]）为基座；所有 `narrchat_*` 状态工具只作用于
-/// 本副本；本轮成功时由应用侧取 [mergedSnapshot] 落库，失败 / 取消时整体丢弃。
+/// 以最新一轮快照（[lastRound]）为基座；世界状态与历史两个状态工具只作用于本
+/// 副本；本轮成功时由调用方（`RoundProvider._mergedSnapshot`）按栏拼装落库，
+/// 失败 / 取消时整体丢弃。
+///
+/// 【只托管两栏】世界状态与历史（记忆总结）由工具维护；**角色状态与当前时间仍随
+/// 正文携带**（正文 `## 角色状态` / `## 当前时间` 小节），不进入本副本——因此本类
+/// 没有角色字段，也没有角色块级别的校验。
 ///
 /// 【锚定式编辑】模型只提供**变更的行**（op=set/insertAfter/delete 以 `before`
 /// 原文锚定 + 唯一匹配校验；op=append 追加到栏目末尾），未触及的行一字不动。
@@ -106,30 +112,22 @@ class AgentStateWorkingCopy {
   AgentStateWorkingCopy({
     required this.roundIndex,
     Round? lastRound,
-    List<String> categoryNames = const [],
   })  : worldState = lastRound?.worldState ?? '',
-        characterState = lastRound?.characterState ?? '',
         memorySummary = lastRound?.memorySummary ?? '',
         currentTime = lastRound?.currentTime ?? '',
         baseWorldState = lastRound?.worldState ?? '',
-        baseCharacterState = lastRound?.characterState ?? '',
-        baseMemorySummary = lastRound?.memorySummary ?? '',
-        baseCurrentTime = lastRound?.currentTime ?? '',
-        categories = List.unmodifiable(categoryNames);
+        baseMemorySummary = lastRound?.memorySummary ?? '';
 
   final int roundIndex;
-  final List<String> categories;
 
   String worldState;
-  String characterState;
   String memorySummary;
   String currentTime;
 
-  /// 上一轮的原始快照（懒修改覆盖度检查的比对基线，不随编辑变化）。
+  /// 上一轮的原始快照（世界状态「逐字节未变 = 无效编辑」的比对基线，不随编辑
+  /// 变化）。
   final String baseWorldState;
-  final String baseCharacterState;
   final String baseMemorySummary;
-  final String baseCurrentTime;
 
   /// 本轮被「触及」的栏目（编辑或 noChange 声明均计入；完整性检查用）。
   final Set<AgentStateSection> touchedSections = {};
@@ -141,23 +139,13 @@ class AgentStateWorkingCopy {
   /// 修复反馈只重发这些栏目的当前全文。
   final Set<AgentStateSection> failedSections = {};
 
-  /// 合并后的快照（aiNarrative / recommendedAction 由调用方从正文解析）。
-  RoundSnapshot mergedSnapshot() => RoundSnapshot(
-        worldState: worldState,
-        characterState: characterState,
-        memorySummary: memorySummary,
-        currentTime: currentTime,
-      );
-
   String sectionText(AgentStateSection section) => switch (section) {
         AgentStateSection.worldState => worldState,
-        AgentStateSection.characterState => characterState,
         AgentStateSection.memorySummary => memorySummary,
       };
 
   String sectionBaseText(AgentStateSection section) => switch (section) {
         AgentStateSection.worldState => baseWorldState,
-        AgentStateSection.characterState => baseCharacterState,
         AgentStateSection.memorySummary => baseMemorySummary,
       };
 
@@ -165,8 +153,6 @@ class AgentStateWorkingCopy {
     switch (section) {
       case AgentStateSection.worldState:
         worldState = value;
-      case AgentStateSection.characterState:
-        characterState = value;
       case AgentStateSection.memorySummary:
         memorySummary = value;
     }
@@ -490,52 +476,19 @@ class AgentStateWorkingCopy {
   static String _join(List<String> lines) => lines.join('\n');
 }
 
-/// `## 角色名` 小节（只为**校验覆盖度**而读，不参与编辑寻址）。
-class CharacterBlock {
-  final String name;
-
-  /// 小节全文（含标题行，直到下一个 `##` 或栏目结束）。
-  final String text;
-
-  const CharacterBlock({required this.name, required this.text});
-}
-
-/// 把角色状态栏目按 `## 角色名` 切成小节（`#` 类别标题不参与切分）。
-List<CharacterBlock> splitCharacterBlocks(String characterState) {
-  final lines = characterState.split('\n');
-  final result = <CharacterBlock>[];
-  var start = -1;
-  String? name;
-  void flush(int end) {
-    if (name == null) return;
-    result.add(
-      CharacterBlock(
-        name: name,
-        text: lines.sublist(start, end).join('\n').trim(),
-      ),
-    );
-  }
-
-  for (var i = 0; i < lines.length; i++) {
-    final t = lines[i].trimRight();
-    final m = RegExp(r'^##\s+(\S.*?)\s*$').firstMatch(t);
-    if (m != null) {
-      flush(i);
-      name = m.group(1)!.trim();
-      start = i;
-    }
-  }
-  flush(lines.length);
-  return result;
-}
-
 /// 锚定定位失败（携带回传模型的错误消息）。
 class StateEditException implements Exception {
   final String message;
   const StateEditException(this.message);
 }
 
-/// 合并后的快照（aiNarrative / recommendedAction 由调用方另行解析）。
+/// 本轮落库用的状态快照（**按栏拼装**，单一构造点是
+/// `RoundProvider._mergedSnapshot`）：
+/// - 世界状态 / 记忆总结 = 工作副本（工具维护的事实）；
+/// - 角色状态 = 正文解析（`## 角色状态` 小节，随正文携带）；
+/// - 当前时间 = 正文解析（缺失时沿用工作副本的上一轮时间）。
+///
+/// `aiNarrative` / `recommendedAction` 由调用方另行从正文解析。
 class RoundSnapshot {
   final String worldState;
   final String characterState;

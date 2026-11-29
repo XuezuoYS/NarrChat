@@ -215,11 +215,6 @@ void main() {
       ],
       reason: 'Lv.1 工具集 = 世界 + 历史两读两写 + 联网两件（顺序稳定）',
     );
-    // 角色不在 Lv.1 的工具集里（由正文携带）。
-    expect(tools.map((t) => t['name']),
-        isNot(contains('narrchat_readCharacterState')));
-    expect(tools.map((t) => t['name']),
-        isNot(contains('narrchat_editCharacterState')));
     expect((bodies.first['tools'] as List).first.containsKey('name'), isFalse,
         reason: 'Chat 线路为嵌套 function 形态');
     // 三回合共用同一 system / tools 前缀（服务商上下文缓存依赖此）。

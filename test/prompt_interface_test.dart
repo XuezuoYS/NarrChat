@@ -85,7 +85,6 @@ void main() {
   AgentStateWorkingCopy copyOf() => AgentStateWorkingCopy(
         roundIndex: lastRound.roundIndex + 1,
         lastRound: lastRound,
-        categoryNames: const [],
       );
 
   /// 工具的可比较指纹（名字 + 描述 + 参数 schema）。
@@ -316,7 +315,7 @@ void main() {
   });
 
   group('v3 · 工具集与 toolNames', () {
-    test('工具路由：Lv.1 世界 + 历史四件 + Chat 联网两件；六工具框架仍可组装', () {
+    test('工具路由：Lv.1 世界 + 历史四件 + Chat 联网两件（角色工具已删除）', () {
       final lv1 = promptInterface.tools(
         AgentToolsRequest(level: AgentModeLevel.lv1, workingCopy: copyOf()),
       );
@@ -333,11 +332,16 @@ void main() {
         ),
       );
 
-      final framework = buildStateTools(
+      // 按枚举全开组装：只有世界 + 历史四个（角色工具已随 Lv.2 遗留删除）。
+      final allSectionTools = buildStateTools(
         copyOf(),
         sections: AgentStateSection.values,
       );
-      expect([for (final t in framework) t.name], kStateToolNames);
+      expect([for (final t in allSectionTools) t.name], kStateToolNames);
+      expect(AgentStateSection.values, [
+        AgentStateSection.worldState,
+        AgentStateSection.memorySummary,
+      ]);
 
       final chatSearch = promptInterface.tools(
         AgentToolsRequest(

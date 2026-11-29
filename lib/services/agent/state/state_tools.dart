@@ -7,17 +7,17 @@ import 'state_tool_names.dart';
 
 export 'state_tool_names.dart';
 
-/// 六个锚定式状态工具（**每个栏目一读一写**），全部作用于本轮「工作副本」
+/// 四个锚定式状态工具（**每个栏目一读一写**），全部作用于本轮「工作副本」
 /// （[AgentStateWorkingCopy]）：
 ///
 /// | 栏目 | 读取 | 编辑 |
 /// |---|---|---|
 /// | 世界状态 | [kReadWorldStateToolName] | [kEditWorldStateToolName] |
-/// | 角色状态 | [kReadCharacterStateToolName] | [kEditCharacterStateToolName] |
 /// | 历史（记忆总结） | [kReadHistoryToolName] | [kEditHistoryToolName] |
 ///
-/// 当前唯一 Agent 档位（Lv.1）注册**世界状态 + 历史**两对（调研回合各读一次、
-/// 维护回合各写一次）；角色状态由正文携带，那一对是**保留框架**（不注册）。
+/// 当前唯一 Agent 档位（Lv.1）注册这两对（调研回合各读一次、维护回合各写一次）。
+/// **角色状态没有工具**：它仍随正文 `## 角色状态` 小节携带。Agent Lv.2 的遗留
+/// （角色读 / 写两个工具与角色块级懒修改检查）已随该档位一起删除。
 ///
 /// 拆分动机（相对合并版 `narrchat_readState` / `narrchat_editSection`）：
 /// - **读多少给多少**：读取器只回自己那一栏的 `<tag>` 块，模型不必先拿到整份
@@ -30,25 +30,22 @@ export 'state_tool_names.dart';
 /// （逐字 → 归一化 → 行内子串三级放宽），命中只替换该段行，未触及的行字节级
 /// 保留；`append` 追加到栏目末尾；`noChange` 必须附 `reason`。**世界状态与历史
 /// 共用同一套文本编辑规则**（文案真源 = `state_edit_rules.dart`，执行路径 =
-/// [_SectionEditTool.run] + `AgentStateWorkingCopy.applyEdits`）；角色编辑器
-/// 保持框架原样，等它被正式启用时再并入同一规则。
+/// [_SectionEditTool.run] + `AgentStateWorkingCopy.applyEdits`）。
 /// 时间不属于任何工具：它是正文的 `## 当前时间` 小节，由应用从正文解析写入
 /// 工作副本。
 ///
 /// 工具 `description` 一律**简明中文**（v3 口径：撤销中英双语，英文只保留工具名
-/// `narrchat_*` 与状态块标签 `<worldState>` / `<characterState>` / `<memorySummary>`）。
+/// `narrchat_*` 与状态块标签 `<worldState>` / `<memorySummary>`）。
 
 /// 栏目 → 读取工具名（单一真源：[state_tool_names.dart] 的常量）。
 String agentReadToolName(AgentStateSection section) => switch (section) {
       AgentStateSection.worldState => kReadWorldStateToolName,
-      AgentStateSection.characterState => kReadCharacterStateToolName,
       AgentStateSection.memorySummary => kReadHistoryToolName,
     };
 
 /// 栏目 → 编辑工具名（单一真源：[state_tool_names.dart] 的常量）。
 String agentEditToolName(AgentStateSection section) => switch (section) {
       AgentStateSection.worldState => kEditWorldStateToolName,
-      AgentStateSection.characterState => kEditCharacterStateToolName,
       AgentStateSection.memorySummary => kEditHistoryToolName,
     };
 
@@ -66,14 +63,12 @@ List<NarrAgentTool> buildStateTools(
 NarrAgentTool _readTool(AgentStateWorkingCopy copy, AgentStateSection section) =>
     switch (section) {
       AgentStateSection.worldState => NarrchatReadWorldStateTool(copy),
-      AgentStateSection.characterState => NarrchatReadCharacterStateTool(copy),
       AgentStateSection.memorySummary => NarrchatReadHistoryTool(copy),
     };
 
 NarrAgentTool _editTool(AgentStateWorkingCopy copy, AgentStateSection section) =>
     switch (section) {
       AgentStateSection.worldState => NarrchatEditWorldStateTool(copy),
-      AgentStateSection.characterState => NarrchatEditCharacterStateTool(copy),
       AgentStateSection.memorySummary => NarrchatEditHistoryTool(copy),
     };
 
@@ -131,18 +126,6 @@ class NarrchatReadWorldStateTool extends _SectionReadTool {
       '只读回当前 `<worldState>` 块（截至此刻的世界 / 场景状态）。'
       '它是 $kEditWorldStateToolName 唯一正确的锚点来源，`before` 必须从这里逐字复制。'
       '不要把这个块写进回复——它是给你读的材料，不是你要输出的格式。';
-}
-
-/// `narrchat_readCharacterState`：读取 `<characterState>` 块。
-class NarrchatReadCharacterStateTool extends _SectionReadTool {
-  NarrchatReadCharacterStateTool(AgentStateWorkingCopy workingCopy)
-      : super(workingCopy, AgentStateSection.characterState);
-
-  @override
-  String get description =>
-      '只读回当前 `<characterState>` 块（每个角色的 `## 角色名` 小节与属性）。'
-      '它是 $kEditCharacterStateToolName 唯一正确的锚点来源，'
-      '`before` 必须从这里逐字复制。不要把这个块写进回复。';
 }
 
 /// `narrchat_readHistory`：读取 `<memorySummary>` 块（历史 / 记忆总结）。
@@ -280,25 +263,6 @@ class NarrchatEditWorldStateTool extends _SectionEditTool {
       '正文里新发生的情节要点、地点 / 局势 / 环境的变化就是真实编辑，'
       '不要用 `noChange` 回避；空栏目首次写入可逐行 `append`，'
       '或用 `reset` 一次写全。';
-}
-
-/// `narrchat_editCharacterState`：角色状态栏目的锚定式行编辑。
-class NarrchatEditCharacterStateTool extends _SectionEditTool {
-  NarrchatEditCharacterStateTool(AgentStateWorkingCopy workingCopy)
-      : super(workingCopy, AgentStateSection.characterState);
-
-  @override
-  String get description =>
-      '按行编辑**角色状态**栏目（`<characterState>`）：只提交变更行，'
-      '没动的行与角色原样保留，禁止重抄整栏；用原文锚点定位、**绝不数行号**：'
-      '`before` 必须从 $kReadCharacterStateToolName 的结果里逐字复制'
-      '（一条 `op` 对应一行改动）。'
-      '**禁止懒修改**：对本轮出场的每个具名角色逐行核对可变字段'
-      '（好感度 / 当前心理 / 当前状态 / 当前位置 / 伤势 / 物品 / 关系…），'
-      '正文里有任何新信息（一个反应、一句心理、一次移动）就用 `op=set` 如实写入；'
-      '`noChange` 是最后手段，只有该角色只是被提及、毫无新信息时才用'
-      '（必须写 `reason`）。`op` 取值同世界状态（`append` / `set` / `insertAfter` / '
-      '`delete` / `noChange` / `reset`）。';
 }
 
 /// `narrchat_editHistory`：历史（记忆总结）栏目的锚定式行编辑。

@@ -271,7 +271,6 @@ void main() {
           workingCopy: AgentStateWorkingCopy(
             roundIndex: 11,
             lastRound: null,
-            categoryNames: const [],
           ),
           memoryMergePlan: planOf(),
           first: true,
@@ -333,7 +332,6 @@ void main() {
       final copy = AgentStateWorkingCopy(
         roundIndex: 2,
         lastRound: base.copyWith(memorySummary: '- 2 | 第二天 午时 | 已落地的条目'),
-        categoryNames: const [],
       );
       final state = promptInterface.stageState(
         AgentStageRequest(workingCopy: copy, first: true),
@@ -342,10 +340,10 @@ void main() {
       expect(state, contains('**不得重复追加**'));
     });
 
-    test('待修清单按 历史 > 角色 > 世界 > 其他 排序，且至多 8 条', () {
+    test('待修清单按 历史 > 世界 > 其他 排序，且至多 8 条', () {
       final problems = [
         for (var i = 0; i < 5; i++) 'worldState缺口$i',
-        for (var i = 0; i < 5; i++) 'characterState缺口$i',
+        for (var i = 0; i < 5; i++) '其它缺口$i',
         for (var i = 0; i < 3; i++) 'memorySummary缺口$i',
       ];
       final state = promptInterface.stageState(
@@ -358,8 +356,8 @@ void main() {
       expect(lines.length, 8, reason: '清单上限 8 条');
       expect(lines.first, contains('memorySummary缺口0'), reason: '历史项排最前');
       expect(lines[2], contains('memorySummary缺口2'));
-      expect(lines[3], contains('characterState缺口0'), reason: '其次角色');
-      expect(lines.last, contains('characterState缺口4'), reason: '截断后只剩角色项');
+      expect(lines[3], contains('worldState缺口0'), reason: '其次世界');
+      expect(lines.last, contains('worldState缺口4'), reason: '截断后只剩世界项');
     });
   });
 }

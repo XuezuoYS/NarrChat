@@ -6,7 +6,7 @@ import 'package:narrchat/services/agent/narr_agent_tool.dart';
 import 'package:narrchat/services/agent/state/agent_state_working_copy.dart';
 import 'package:narrchat/services/agent/state/state_tools.dart';
 
-/// 六个状态工具（每个栏目一读一写；当前时间属于正文 `## 当前时间`，不设工具）
+/// 四个状态工具（世界状态 / 历史各一读一写；角色状态与当前时间属正文，不设工具）
 /// 单元测试：工具契约（name/schema/isReadOnly/activityType）与 run() 的
 /// 锚点编辑 / 单栏读取语义。
 void main() {
@@ -17,14 +17,12 @@ void main() {
           bookUuid: 'b1',
           roundIndex: 1,
           worldState: '- 地点：青云宗\n- 天气：晴',
-          characterState: '# 主角\n## 林远\n- 气血：80',
           memorySummary: '- 第1轮｜日期：第一天 午时｜初入宗门',
           currentTime: '第二天 午时',
         ),
-        categoryNames: const ['主角', '女主角'],
       );
 
-  /// 框架（当前档位只用历史一对）：三个栏目全部启用（读取器在前、编辑器在后）。
+  /// 当前档位的全部工具（两个栏目；读取器在前、编辑器在后）。
   List<NarrAgentTool> allSectionTools(AgentStateWorkingCopy working) =>
       buildStateTools(working, sections: AgentStateSection.values);
 
@@ -33,20 +31,24 @@ void main() {
         for (final t in allSectionTools(working)) t.name: t,
       };
 
-  test('工具集（框架：三栏目全开）：六个工具、读取器在前、命名与活动类型', () {
+  test('工具集：四个工具、读取器在前、命名与活动类型', () {
     final tools = allSectionTools(copy());
     expect(tools.map((t) => t.name), [
       'narrchat_readWorldState',
-      'narrchat_readCharacterState',
       'narrchat_readHistory',
       'narrchat_editWorldState',
-      'narrchat_editCharacterState',
       'narrchat_editHistory',
     ]);
-    // 旧的合并工具已完全移除；时间不属于工具（属正文 `## 当前时间` 小节）。
-    expect(tools.map((t) => t.name), isNot(contains('narrchat_readState')));
-    expect(tools.map((t) => t.name), isNot(contains('narrchat_editSection')));
-    expect(tools.map((t) => t.name), isNot(contains('narrchat_advanceTime')));
+    // 旧合并工具、角色工具（Lv.2 遗留）、时间工具都已移除。
+    for (final gone in const [
+      'narrchat_readState',
+      'narrchat_editSection',
+      'narrchat_advanceTime',
+      'narrchat_readCharacterState',
+      'narrchat_editCharacterState',
+    ]) {
+      expect(tools.map((t) => t.name), isNot(contains(gone)), reason: gone);
+    }
     for (final t in tools) {
       expect(t.name, startsWith('narrchat_'));
       expect(t.activityType, AgentActivityType.tooling);
@@ -54,12 +56,12 @@ void main() {
       expect(t.parameters['type'], 'object');
     }
     // 读取器：只读、全参数可选。
-    for (final t in tools.take(3)) {
+    for (final t in tools.take(2)) {
       expect(t.isReadOnly, isTrue, reason: '${t.name} 应为只读');
       expect(t.parameters['required'], isEmpty);
     }
     // 编辑器：非只读、必填参数非空、schema 只有 edits（无 section 参数）。
-    for (final t in tools.skip(3)) {
+    for (final t in tools.skip(2)) {
       expect(t.isReadOnly, isFalse, reason: '${t.name} 应为编辑器');
       expect(t.parameters['required'], isNotEmpty);
       final props = t.parameters['properties'] as Map;
@@ -67,9 +69,9 @@ void main() {
     }
   });
 
-  test('编辑器：edits op 枚举 / before 锚点 / 无行号参数；描述点明懒修改', () {
+  test('编辑器：edits op 枚举 / before 锚点 / 无行号参数；描述点明规则', () {
     final tools = byName(copy());
-    final edit = tools['narrchat_editCharacterState']!;
+    final edit = tools['narrchat_editWorldState']!;
     final ps = (edit.parameters['properties'] as Map)['edits'] as Map;
     expect(ps['type'], 'array');
     final item = ps['items'] as Map;
@@ -81,15 +83,15 @@ void main() {
     expect(opEnum, isNot(contains('insert')));
     expect((item['properties'] as Map).containsKey('line'), isFalse);
     expect((item['properties'] as Map).containsKey('before'), isTrue);
-    // 描述明确「小幅改动用 set、noChange 是最后手段」（防模型用 noChange 偷懒）。
-    expect(edit.description, contains('一条 `op` 对应一行改动'));
+    // 描述明确「只提交变更行、noChange 是最后手段」（防模型重抄整栏 / 用 noChange 偷懒）。
+    expect(edit.description, contains('禁止重抄整栏'));
     expect(edit.description, contains('最后手段'));
-    expect(edit.description, contains('narrchat_readCharacterState'));
+    expect(edit.description, contains('narrchat_readWorldState'));
     // 历史编辑器：每轮恰一条 + 不接受 noChange。
     final history = tools['narrchat_editHistory']!;
     expect(history.description, contains('恰好一条'));
     expect(history.description, contains('不接受'));
-    // 读取器描述点明「只回本栏」且时间不在快照里。
+    // 读取器描述点明「只回本栏」且是锚点来源。
     expect(tools['narrchat_readWorldState']!.description, contains('<worldState>'));
     expect(tools['narrchat_readWorldState']!.description, contains('唯一正确的锚点来源'));
     expect(tools['narrchat_readHistory']!.description, contains('<memorySummary>'));
@@ -113,7 +115,7 @@ void main() {
     expect(tools.skip(2).every((t) => !t.isReadOnly), isTrue);
   });
 
-  test('世界状态与历史编辑器共用同一套文本编辑规则（角色工具保持原样）', () {
+  test('世界状态与历史编辑器共用同一套文本编辑规则', () {
     final tools = byName(copy());
     final world = tools['narrchat_editWorldState']!.description;
     final history = tools['narrchat_editHistory']!.description;
@@ -138,51 +140,46 @@ void main() {
     expect(world, contains('空栏目首次写入'));
     expect(history, contains('恰好一条'));
     expect(history, contains('不接受'));
-    // 角色编辑器不参与本次收敛：原有关键句照旧。
-    final character = tools['narrchat_editCharacterState']!.description;
-    expect(character, contains('一条 `op` 对应一行改动'));
-    expect(character, contains('禁止懒修改'));
-    expect(character, isNot(contains('要么全部成功')));
   });
 
   test('编辑器：before 锚定命中成功，未命中 success=false（含当前行数）', () async {
     final working = copy();
-    final tool = NarrchatEditCharacterStateTool(working);
+    final tool = NarrchatEditWorldStateTool(working);
 
     final ok = await tool.run({
       'edits': [
-        {'op': 'set', 'before': '- 气血：80', 'newLine': '- 气血：60'},
+        {'op': 'set', 'before': '- 天气：晴', 'newLine': '- 天气：雨'},
       ],
     });
     expect(ok.success, isTrue);
-    expect(working.characterState, contains('- 气血：60'));
-    expect(working.characterState, contains('## 林远'));
+    expect(working.worldState, contains('- 天气：雨'));
+    expect(working.worldState, contains('- 地点：青云宗'));
 
     final miss = await tool.run({
       'edits': [
-        {'op': 'set', 'before': '- 气血：1', 'newLine': '- 气血：100'},
+        {'op': 'set', 'before': '- 天气：不存在的取值', 'newLine': '- 天气：雪'},
       ],
     });
     expect(miss.success, isFalse);
     expect(miss.content, contains('逐字'));
-    expect(miss.content, contains('3 行'));
+    expect(miss.content, contains('2 行'));
   });
 
   test('编辑器：只改自己那一栏（多余的 section 参数被忽略）', () async {
     final working = copy();
     final tool = NarrchatEditWorldStateTool(working);
-    final beforeCharacters = working.characterState;
+    final beforeMemory = working.memorySummary;
 
     final res = await tool.run({
       // 旧版合并工具的 section 参数：现在无意义（工具自身已绑定世界状态）。
-      'section': 'characterState',
+      'section': 'memorySummary',
       'edits': [
         {'op': 'set', 'before': '- 地点：青云宗', 'newLine': '- 地点：主峰'},
       ],
     });
     expect(res.success, isTrue);
     expect(working.worldState, contains('- 地点：主峰'));
-    expect(working.characterState, beforeCharacters, reason: '角色状态不应被改动');
+    expect(working.memorySummary, beforeMemory, reason: '历史栏不应被改动');
   });
 
   test('编辑器：弃用的行号参数（line）→ 明确报错引导 before/append', () async {
@@ -256,7 +253,7 @@ void main() {
     expect(res.content, contains('数组'));
   });
 
-  test('整轮串行：世界/角色/历史各自编辑 + 时间由正文写入，快照正确', () async {
+  test('整轮串行：世界 / 历史各自编辑 + 时间由正文写入（无时间工具）', () async {
     final working = copy();
     final tools = byName(working);
 
@@ -276,10 +273,9 @@ void main() {
     // 时间属于正文：正文解析后直接写工作副本字段（无时间工具）。
     working.currentTime = '第二天 申时';
 
-    final snap = working.mergedSnapshot();
-    expect(snap.worldState, '- 地点：主峰\n- 天气：晴');
-    expect(snap.memorySummary, contains('第2轮'));
-    expect(snap.currentTime, '第二天 申时');
+    expect(working.worldState, '- 地点：主峰\n- 天气：晴');
+    expect(working.memorySummary, contains('第2轮'));
+    expect(working.currentTime, '第二天 申时');
     expect(
       working.touchedSections,
       containsAll([
@@ -298,10 +294,8 @@ void main() {
     expect(world.content, contains('<<<NARRCHAT_STATE round=2>>>'));
     expect(world.content, contains('<worldState>'));
     expect(world.content, contains('- 地点：青云宗'));
-    // 只回本栏：角色 / 历史块不出现（拆分工具的核心收益）。
-    expect(world.content, isNot(contains('<characterState>')));
+    // 只回本栏：历史块不出现（拆分工具的核心收益）。
     expect(world.content, isNot(contains('<memorySummary>')));
-    expect(world.content, isNot(contains('## 林远')));
 
     final history = await tools['narrchat_readHistory']!.run({});
     expect(history.content, contains('<memorySummary>'));

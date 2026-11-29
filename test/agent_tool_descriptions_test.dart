@@ -7,13 +7,13 @@ import 'package:narrchat/services/agent/state/agent_state_working_copy.dart';
 import 'package:narrchat/services/agent/state/state_tools.dart';
 import 'package:narrchat/services/agent/web_search_tool.dart';
 
-/// Agent 工具 `description` 的 **v2** 文案契约（联网 2 个 + 状态框架 6 个共用同一形态）：
+/// Agent 工具 `description` 的 **v2** 文案契约（联网 2 个 + 状态工具 4 个共用同一形态）：
 /// **简明中文**——撤销中英双语，英文只保留工具名（`narrchat_*`）、状态块标签
-/// （`<worldState>` / `<characterState>` / `<memorySummary>`）与参数 / `op` 取值；
+/// （`<worldState>` / `<memorySummary>`）与参数 / `op` 取值；
 /// 不出现语言标记，也不出现成句英文。
 ///
-/// 当前档位注册世界 + 历史四件；角色两对工具保留为框架，这里按栏目全开
-/// 直接测 `buildStateTools`，确保框架工具的描述同样符合文案契约。
+/// 当前档位注册世界 / 历史两读两写（角色状态由正文携带、没有工具），这里按
+/// `AgentStateSection.values` 全开直接测 `buildStateTools`。
 ///
 /// 联网工具的调用指导（何时调用、搜索后必须打开页面）只在这里声明——
 /// system 不再注入联网指令，故本文件的断言就是那条指令的落点。
@@ -25,11 +25,9 @@ void main() {
           bookUuid: 'b1',
           roundIndex: 1,
           worldState: '- 地点：青云宗',
-          characterState: '# 主角\n## 林远\n- 气血：80',
           memorySummary: '- 第1轮｜日期：第一天 午时｜初入宗门',
           currentTime: '第二天 午时',
         ),
-        categoryNames: const ['主角', '女主角'],
       );
 
   /// 全部工具（联网在前、状态工具在后，与注入顺序一致）。
@@ -89,7 +87,6 @@ void main() {
     final tools = {for (final t in allTools()) t.name: t};
     const pairs = [
       (kReadWorldStateToolName, kEditWorldStateToolName),
-      (kReadCharacterStateToolName, kEditCharacterStateToolName),
       (kReadHistoryToolName, kEditHistoryToolName),
     ];
     for (final (read, edit) in pairs) {
@@ -108,15 +105,7 @@ void main() {
       contains('禁止重抄整栏'),
     );
     expect(
-      tools[kEditCharacterStateToolName]!.description,
-      contains('禁止重抄整栏'),
-    );
-    expect(
-      tools[kEditCharacterStateToolName]!.description,
-      contains('禁止懒修改'),
-    );
-    expect(
-      tools[kEditCharacterStateToolName]!.description,
+      tools[kEditWorldStateToolName]!.description,
       contains('最后手段'),
     );
     expect(
@@ -124,14 +113,13 @@ void main() {
       contains('恰好一条'),
     );
     expect(tools[kEditHistoryToolName]!.description, contains('不接受'));
+    // 角色工具（Lv.2 遗留）已删除：描述集里不再有它们。
+    expect(tools.keys, isNot(contains('narrchat_readCharacterState')));
+    expect(tools.keys, isNot(contains('narrchat_editCharacterState')));
     // 状态块标签照旧出现在描述里（模型据此定位锚点来源）。
     expect(
       tools[kReadWorldStateToolName]!.description,
       contains('<worldState>'),
-    );
-    expect(
-      tools[kReadCharacterStateToolName]!.description,
-      contains('<characterState>'),
     );
     expect(
       tools[kReadHistoryToolName]!.description,

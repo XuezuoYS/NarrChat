@@ -620,7 +620,7 @@ class AgentRoundRunner {
             : '模型响应被服务端提前结束（$_truncateReason）',
       );
     }
-    for (final g in _gaps(story)) {
+    for (final g in _gaps()) {
       _warnings.add(g.uiText);
     }
     // 记忆合并终态仍未落地 → 常驻警告（不阻断本轮正文）。
@@ -681,14 +681,10 @@ class AgentRoundRunner {
     return compressNonBodyReasoning && stage == AgentStage.state;
   }
 
-  List<StateGap> _gaps(String story) => inspectState(
+  List<StateGap> _gaps() => inspectState(
     copy: workingCopy,
-    story: story,
     // 只判定本档位由工具维护的栏目（当前档位 = 世界状态 + 记忆总结）。
     sections: profile.toolSections,
-    // 懒修改检查只对「角色状态由工具维护」的档位有意义；当前档位不注册
-    // 角色栏目，故恒为 false（角色工具与检查保留为框架）。
-    checkLazy: profile.toolSections.contains(AgentStateSection.characterState),
   );
 
   // ---------------------------------------------------------------------------
@@ -818,7 +814,7 @@ class AgentRoundRunner {
       await _executeTools(result, isCancelled, AgentStage.state);
       pending = List<String>.from(_modelProblems);
       if (pending.isEmpty) {
-        final gaps = _gaps(_storyForChecks);
+        final gaps = _gaps();
         pending = [for (final g in gaps) g.modelText];
       }
       // 档位要求的记忆合并仍未落地 → 继续修复回合（与缺口同一循环、同一上限）。
@@ -839,7 +835,7 @@ class AgentRoundRunner {
   /// 缺口比对复用 [_gaps]（与用户可见的缺项提示同源），不另写一套判定。
   bool _maintenanceSatisfied() {
     // 世界状态 / 记忆总结都必须是「已处理」状态（漏项会在这里直接判否）。
-    if (_gaps(_storyForChecks).isNotEmpty) return false;
+    if (_gaps().isNotEmpty) return false;
     // 已落地过真实编辑、但最后一次编辑又失败：不能算完成。
     if (workingCopy.failedSections.any(profile.toolSections.contains)) {
       return false;
@@ -859,8 +855,6 @@ class AgentRoundRunner {
     if (plan == null || !plan.hasAction) return false;
     return !isMemoryMergeApplied(workingCopy.memorySummary, plan);
   }
-
-  String get _storyForChecks => _adopted.isNotEmpty ? _adopted : _lastFallback;
 
   /// 本档位读取器名 → 栏目（维护回合重复读取护栏用）。
   late final Map<String, AgentStateSection> _readSectionByTool = {
@@ -884,8 +878,7 @@ class AgentRoundRunner {
   /// 维护回合指令（简短中文概述；工具名按当前档位的栏目清单生成）。
   ///
   /// 当前档位托管**世界状态与记忆总结**两栏（正文已产出，本阶段不得改写正文，
-  /// 也不得碰角色状态 / 当前时间）。文案真源 = `PromptV3Context.stageState`；
-  /// 角色栏目与编辑器仍保留为框架，后续档位启用时会自动进入这里。
+  /// 也不得碰角色状态 / 当前时间）。文案真源 = `PromptV3Context.stageState`。
   Map<String, dynamic> _stateDirective(
     List<String> problems, {
     required bool first,

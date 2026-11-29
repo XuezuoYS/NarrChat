@@ -18,12 +18,10 @@ import 'package:narrchat/utils/memory_entry_format.dart';
 void main() {
   AgentStateWorkingCopy copy({
     Round? lastRound,
-    List<String> categories = const ['主角', '女主角'],
     int roundIndex = 2,
   }) => AgentStateWorkingCopy(
         roundIndex: roundIndex,
         lastRound: lastRound,
-        categoryNames: categories,
       );
 
   const baseRound = Round(
@@ -31,7 +29,6 @@ void main() {
     bookUuid: 'b1',
     roundIndex: 1,
     worldState: '- 地点：青云宗\n- 天气：晴',
-    characterState: '# 主角\n## 林远\n- 气血：80\n\n# 女主角\n## 苏清月\n- 心情：平静',
     memorySummary: '- 第1轮｜日期：第一天 午时｜初入宗门',
     currentTime: '第二天 午时',
   );
@@ -39,18 +36,16 @@ void main() {
   group('锚点编辑（set / insertAfter / delete / append）', () {
     test('set：before 整行逐字命中，未触及行与行尾字节保留', () {
       final c = copy(lastRound: baseRound);
-      final r = c.applyEdits(AgentStateSection.characterState, [
+      final r = c.applyEdits(AgentStateSection.worldState, [
         const AgentLineEdit(
           op: 'set',
-          before: '- 气血：80',
-          newLine: '- 气血：60',
+          before: '- 天气：晴',
+          newLine: '- 天气：雨',
         ),
       ]);
       expect(r.applied, isTrue);
-      expect(c.characterState, contains('- 气血：60'));
-      expect(c.characterState, contains('## 林远'));
-      expect(c.characterState, contains('心情：平静'));
-      expect(c.worldState, baseRound.worldState);
+      expect(c.worldState, contains('- 天气：雨'));
+      expect(c.worldState, contains('- 地点：青云宗'));
     });
 
     test('insertAfter：在锚点行后插入；锚点行不变', () {
@@ -120,17 +115,16 @@ void main() {
     test('多行锚点：before 含 \\n 命中连续多行', () {
       final c = copy(lastRound: baseRound);
       expect(
-        c.applyEdits(AgentStateSection.characterState, [
+        c.applyEdits(AgentStateSection.worldState, [
           const AgentLineEdit(
             op: 'set',
-            before: '## 林远\n- 气血：80',
-            newLine: '## 林远\n- 气血：60',
+            before: '- 地点：青云宗\n- 天气：晴',
+            newLine: '- 地点：主峰\n- 天气：雨',
           ),
         ]).applied,
         isTrue,
       );
-      expect(c.characterState, contains('- 气血：60'));
-      expect(c.characterState, contains('## 林远'));
+      expect(c.worldState, '- 地点：主峰\n- 天气：雨');
     });
 
     test('宽松匹配：逐字未命中但空白差异唯一命中 → 回退命中', () {
@@ -167,19 +161,19 @@ void main() {
           id: 1,
           bookUuid: 'b1',
           roundIndex: 1,
-          characterState: '# 主角\n## 林远\n- 气血：80\n\n# 敌役\n## 林远\n- 气血：80',
+          worldState: '- 地点：青云宗\n- 事件：宗门大比\n- 事件：宗门大比',
         ),
       );
-      final before = c.characterState;
+      final before = c.worldState;
       // 同调用内：先一条合法 set，再一条歧义 delete → 全部不提交。
-      final r = c.applyEdits(AgentStateSection.characterState, [
-        const AgentLineEdit(op: 'set', before: '# 主角', newLine: '# 主角（已重写）'),
-        const AgentLineEdit(op: 'delete', before: '## 林远'),
+      final r = c.applyEdits(AgentStateSection.worldState, [
+        const AgentLineEdit(op: 'set', before: '- 地点：青云宗', newLine: '- 地点：主峰'),
+        const AgentLineEdit(op: 'delete', before: '- 事件：宗门大比'),
       ]);
       expect(r.applied, isFalse);
       expect(r.message, contains('不唯一'));
-      expect(r.message, contains('2、'));
-      expect(c.characterState, before);
+      expect(r.message, contains('第 2、3 行'));
+      expect(c.worldState, before);
     });
 
     test('未知 op → 报错且不提交', () {
@@ -295,12 +289,18 @@ void main() {
     });
   });
 
-  test('当前时间属于正文：字段直写（无时间工具），mergedSnapshot 一致', () {
+  test('当前时间属于正文：字段直写（无时间工具），也不出现在快照块里', () {
     final c = copy(lastRound: baseRound);
     c.currentTime = '仙历2年七月十八日，亥时中（议事堂内）';
-    final snap = c.mergedSnapshot();
-    expect(snap.currentTime, '仙历2年七月十八日，亥时中（议事堂内）');
-    expect(snap.worldState, baseRound.worldState);
+    expect(c.currentTime, '仙历2年七月十八日，亥时中（议事堂内）');
+    // 时间没有栏目标签：任何栏目的渲染里都不会出现它。
+    for (final section in AgentStateSection.values) {
+      expect(
+        c.renderSection(section),
+        isNot(contains('仙历2年七月十八日')),
+        reason: section.id,
+      );
+    }
   });
 
   group('快照渲染（模型唯一的状态来源）', () {
@@ -313,8 +313,6 @@ void main() {
       expect(world, isNot(contains('<time>')));
       expect(world, contains('- 地点：青云宗'));
       // 只渲染被请求的那一栏（读取工具按栏目拆分）。
-      expect(world, isNot(contains('<characterState>')));
-      expect(world, isNot(contains('## 苏清月')));
       expect(world, isNot(contains('<memorySummary>')));
       expect(
         c.renderSection(AgentStateSection.memorySummary),
@@ -341,11 +339,9 @@ void main() {
       final world = c.renderSection(AgentStateSection.worldState);
       expect(world, contains('<<<NARRCHAT_STATE round=1>>>'));
       expect(world, contains('- 天气：晴'));
-      expect(
-        c.renderSection(AgentStateSection.characterState),
-        contains('- 心情：平静'),
-      );
       expect(c.sectionText(AgentStateSection.memorySummary),
+          baseRound.memorySummary);
+      expect(c.sectionBaseText(AgentStateSection.memorySummary),
           baseRound.memorySummary);
     });
 
@@ -381,13 +377,13 @@ void main() {
       final world = c.renderSection(AgentStateSection.worldState);
       expect(world, isNot(contains('<time>')));
       expect(contract, isNot(contains('<time>')));
-      // 当前档位引用世界 + 历史两读两写；角色工具是保留框架，不进 system 契约。
+      // 当前档位引用世界 + 历史两读两写（角色没有工具，也不进 system 契约）。
       expect(contract, contains(kReadWorldStateToolName));
       expect(contract, contains(kEditWorldStateToolName));
       expect(contract, contains(kReadHistoryToolName));
       expect(contract, contains(kEditHistoryToolName));
-      expect(contract, isNot(contains(kReadCharacterStateToolName)));
-      expect(contract, isNot(contains(kEditCharacterStateToolName)));
+      expect(contract, isNot(contains('narrchat_readCharacterState')));
+      expect(contract, isNot(contains('narrchat_editCharacterState')));
       // 正文区块 + 工具托管的标题 = 6 个区块全集（标题链单一真源不漂移）。
       expect(
         {
@@ -396,6 +392,11 @@ void main() {
         },
         PromptV3Sections.sectionOrder.toSet(),
       );
+      // 工具栏目只有两栏，且与契约引用的名字一一对应。
+      expect(AgentModeProfile.lv1.toolSections, [
+        AgentStateSection.worldState,
+        AgentStateSection.memorySummary,
+      ]);
     });
   });
 }

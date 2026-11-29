@@ -210,15 +210,11 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
   /// 维护回合清单一次最多下发的条数。
   static const int maxStateProblems = 8;
 
-  /// 清单项优先级（数值越小越靠前）：历史 > 角色 > 世界 > 其他。
-  ///
-  /// 当前 Lv.1 现役栏目是历史与世界（两栏都可能出现在清单里）；角色的优先级
-  /// 仍保留为框架（该栏目由正文携带，不产生缺口）。
+  /// 清单项优先级（数值越小越靠前）：历史 > 世界 > 其他。
   static int problemPriority(String line) {
     if (line.contains('memorySummary')) return 0;
-    if (line.contains('characterState')) return 1;
-    if (line.contains('worldState')) return 2;
-    return 3;
+    if (line.contains('worldState')) return 1;
+    return 2;
   }
 
   @override

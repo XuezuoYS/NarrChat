@@ -196,24 +196,19 @@ void main() {
       'effort': 'high',
     });
 
-    // 工具集 = 世界 + 历史两读两写 + 联网（角色不在其中）。
+    // 工具集 = 世界 + 历史两读两写 + 联网（角色没有工具；顺序稳定）。
     final names = (capturedBodies.first['tools'] as List)
         .cast<Map<String, dynamic>>()
         .map((t) => t['name'])
         .toList();
-    expect(
-      names,
-      containsAll([
-        'narrchat_readWorldState',
-        'narrchat_editWorldState',
-        'narrchat_readHistory',
-        'narrchat_editHistory',
-        'narrchat_webSearch',
-        'narrchat_webFetchPage',
-      ]),
-    );
-    expect(names, isNot(contains('narrchat_readCharacterState')));
-    expect(names, isNot(contains('narrchat_editCharacterState')));
+    expect(names, [
+      'narrchat_readWorldState',
+      'narrchat_readHistory',
+      'narrchat_editWorldState',
+      'narrchat_editHistory',
+      'narrchat_webSearch',
+      'narrchat_webFetchPage',
+    ]);
     // instructions = Lv.1 的 4 区块契约 + 世界 / 历史工具契约；三回合共用同一
     // 前缀（服务商上下文缓存依赖此）。
     expect('${capturedBodies.first['instructions']}', contains('仅输出 4 个二级标题'));

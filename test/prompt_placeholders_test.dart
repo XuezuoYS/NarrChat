@@ -39,7 +39,6 @@ void main() {
   AgentStateWorkingCopy workingCopy() => AgentStateWorkingCopy(
     roundIndex: 2,
     lastRound: const Round(id: 1, bookUuid: 'b1', roundIndex: 1),
-    categoryNames: const ['类别甲'],
   );
 
   /// 全部内置（Mod 除外）模型面向文案。
@@ -120,8 +119,7 @@ void main() {
       texts.add(
         StateGap(
           kind: kind,
-          section: AgentStateSection.characterState,
-          names: const ['角色甲'],
+          section: AgentStateSection.worldState,
         ).modelText,
       );
     }

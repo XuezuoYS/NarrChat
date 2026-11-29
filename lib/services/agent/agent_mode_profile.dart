@@ -18,9 +18,9 @@ import 'state/agent_state_working_copy.dart';
 /// 当前唯一 Agent 档位（Lv.1）为两步流程：第一步调研 + 正文，第二步单独维护
 /// **世界状态与记忆总结**；角色状态随正文携带，只有世界 / 历史两个栏目注册工具。
 ///
-/// 历史上的完整 Agent（Lv.2：世界 / 角色 / 历史六工具 + 正文三小节）**已移除**；
-/// 六工具实现与多栏目缺口框架仍留在 `state/` 下作为后续档位的基础设施，角色
-/// 那一对当前没有档位注册（世界 / 历史已随 Lv.1 现役）。
+/// 历史上的完整 Agent（Lv.2：世界 / 角色 / 历史六工具 + 正文三小节）**已移除**：
+/// 角色状态的两个工具、角色块懒修改检查与三小节历史形态都已随该档位一起删除；
+/// 现役工具只有世界 + 历史两对。
 class AgentModeProfile {
   const AgentModeProfile._({
     required this.level,
@@ -55,8 +55,8 @@ class AgentModeProfile {
     historyShape: AssistantHistoryShape.agentBodyWithCharacter,
   );
 
-  /// 完整 Agent（Lv.2）的「六工具 + 正文三小节」档案随该档位一起移除；六工具
-  /// 实现与多栏目缺口框架保留在 `state/` 下，角色那一对当前没有档位注册。
+  /// 完整 Agent（Lv.2）的「六工具 + 正文三小节」档案随该档位一起移除；现役只有
+  /// 世界 / 历史两对工具（角色状态由正文携带，没有工具）。
   final AgentModeLevel level;
 
   /// 本轮提示词的生成模式（[PromptMode]，分派到 v3 文本契约）。

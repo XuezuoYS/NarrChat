@@ -908,7 +908,7 @@ class RoundProvider extends ChangeNotifier {
       throw StateError(invalid);
     }
     final plan = await _planSend(intent: intent, book: b);
-    return _previewPlan(plan: plan, book: b);
+    return _previewPlan(plan: plan);
   }
 
   /// 校验发送意图能否在当前状态下执行；返回原因（null = 可执行）。
@@ -1036,13 +1036,11 @@ class RoundProvider extends ChangeNotifier {
   /// Provider 不做任何二次拼合，因此不存在「预览与实发两套规则」。
   Future<RoundRequestPreview> _previewPlan({
     required _SendPlan plan,
-    required Book book,
   }) async {
     final req = plan.req;
     if (req.agent) {
       final runner = _makeAgentRoundRunner(
         req: req,
-        book: book,
         // 预览：不接任何过程回调，绝不改动生成状态。
         gen: null,
         call: _previewNeverCalled,
@@ -1204,8 +1202,7 @@ class RoundProvider extends ChangeNotifier {
           ? (r) => _imagePartsFor(r, imageDataUrls)
           : null,
       // 拼合形态随档位（见 [AssistantHistoryShape]）：Agent Lv.1 最新一轮带
-      // 4 区块（世界 / 记忆两区块由工具提供）、Chat 维持原样；完整 Agent 的
-      // agentStoryOnly 形态随 Lv.2 移除，保留为后续档位的框架。
+      // 4 区块（世界 / 记忆两区块由工具提供）、Chat 维持原样。
       shape: profile.historyShape,
     );
     final userText = promptInterface.user(promptRequest);
@@ -1279,7 +1276,6 @@ class RoundProvider extends ChangeNotifier {
           // 工具读取 / 编辑都停在「上一轮的状态」。
           roundIndex: targetRoundIndex,
           lastRound: lastRound,
-          categoryNames: [for (final c in book.roleCategories) c.name],
         ),
         useSearch: useSearch,
       );
@@ -1535,7 +1531,6 @@ class RoundProvider extends ChangeNotifier {
           ? await _callWithRetry(
               () => _runAgentRound(
                 req: req,
-                book: b,
                 gen: gen,
                 call: call,
                 onChunk: onChunk,
@@ -2080,7 +2075,6 @@ class RoundProvider extends ChangeNotifier {
   >
   _runAgentRound({
     required _RoundRequest req,
-    required Book book,
     required _AiCall call,
     required _BookGenState gen,
     required void Function(AiStreamChunk chunk)? onChunk,
@@ -2088,7 +2082,6 @@ class RoundProvider extends ChangeNotifier {
   }) async {
     final runner = _makeAgentRoundRunner(
       req: req,
-      book: book,
       gen: gen,
       call: call,
     );
@@ -2150,7 +2143,6 @@ class RoundProvider extends ChangeNotifier {
   /// [gen] 为 null = 预览：不接任何过程回调（工具只读定义、不执行，也不改生成状态）。
   AgentRoundRunner _makeAgentRoundRunner({
     required _RoundRequest req,
-    required Book book,
     required _BookGenState? gen,
     required _AiCall call,
   }) {
@@ -2158,7 +2150,6 @@ class RoundProvider extends ChangeNotifier {
       // 修改轮：轮号 = 被重写轮，基座 = 其上一轮（工具查询 / 编辑停在上一轮）。
       roundIndex: req.targetRoundIndex,
       lastRound: req.baseRound,
-      categoryNames: [for (final c in book.roleCategories) c.name],
     );
     // 工具超集：档位对应的状态工具 + （可选）搜索工具，**各步共用同一批工具**；
     // 同一线路内 schema 逐字一致（缓存前缀），子模型跨协议时按子平台形状另行生成。
@@ -2347,36 +2338,35 @@ class RoundProvider extends ChangeNotifier {
           if (r.roundIndex < roundIndex) r,
       ];
 
-  /// 本轮落库快照（档位差异的唯一处理点，**逐栏判定**）：
-  /// - 栏目在 [AgentModeProfile.toolSections] 里 → 取工作副本（工具维护的事实）；
-  /// - 不在 → 从正文解析（与 Chat 同源）。
+  /// 本轮落库快照（档位差异的唯一处理点，**逐栏拼装**）：
+  /// - 世界状态 / 记忆总结 = 工作副本（工具维护的事实）；
+  /// - 角色状态 = 正文解析（`## 角色状态` 小节，随正文携带、没有工具）；
+  /// - 当前时间 = 正文解析，缺失时沿用工作副本的上一轮时间。
   ///
-  /// 当前档位（Lv.1）：世界状态 / 记忆总结由工具维护，角色状态与当前时间由
-  /// 正文携带。**不能按「有没有栏目被工具托管」整份取舍**——否则角色状态会取到
-  /// 工作副本里那份上一轮的旧值（工作副本只在编辑时改变它）。
-  /// 正文解析不到时该项为空（与 Chat 的缺失语义一致，不做兜底猜测）。
+  /// 只有「由工具托管」的栏目才取工作副本；角色状态**必须**从正文解析——
+  /// 工作副本里没有它（角色状态不参与工具维护）。正文解析不到时该项为空
+  /// （与 Chat 的缺失语义一致，不做兜底猜测）。
   static RoundSnapshot _mergedSnapshot(
     AgentModeProfile profile,
     AgentStateWorkingCopy workingCopy,
     String story,
   ) {
-    final copySnapshot = workingCopy.mergedSnapshot();
     final parsed = AiResponseParser.parse(story);
     bool byTool(AgentStateSection section) =>
         profile.toolSections.contains(section);
     return RoundSnapshot(
-      worldState: byTool(AgentStateSection.worldState)
-          ? copySnapshot.worldState
-          : parsed.worldState,
-      characterState: byTool(AgentStateSection.characterState)
-          ? copySnapshot.characterState
-          : parsed.characterState,
-      memorySummary: byTool(AgentStateSection.memorySummary)
-          ? copySnapshot.memorySummary
-          : parsed.memorySummary,
+      worldState:
+          byTool(AgentStateSection.worldState)
+              ? workingCopy.worldState
+              : parsed.worldState,
+      characterState: parsed.characterState,
+      memorySummary:
+          byTool(AgentStateSection.memorySummary)
+              ? workingCopy.memorySummary
+              : parsed.memorySummary,
       currentTime: parsed.currentTime.isNotEmpty
           ? parsed.currentTime
-          : copySnapshot.currentTime,
+          : workingCopy.currentTime,
     );
   }
 

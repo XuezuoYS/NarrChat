@@ -41,10 +41,10 @@
 
 - **形态（v3 口径）**：`description` = **准确的书面语**——表述精确、句式完整、术语统一；
   不使用语气词与撒娇口吻；英文只保留**工具名**（`narrchat_*`）、**状态块标签**
-  （`<worldState>` / `<characterState>` / `<memorySummary>`）、`op` 取值与参数名；
+  （`<worldState>` / `<memorySummary>`）、`op` 取值与参数名；
   不出现成句英文，也不出现 `【中】` / `[EN]` 一类语言标记；
-- **同一口径覆盖所有模型面向文本**：除各工具的 `description` 外（六个状态工具
-  的文案都保留，无论当前是否注册），还包括
+- **同一口径覆盖所有模型面向文本**：除各工具的 `description` 外（四个状态工具
+  的文案），还包括
   状态快照块头（`AgentStateWorkingCopy._renderSections`，单行中文声明）、缺口指令
   `StateGap.modelText`、各类「本次未执行」拒绝说明（`AgentRoundRunner`）——
   一律使用准确的书面语、无语言标记；
@@ -71,8 +71,8 @@
   `lib/services/memory_merge_planner.dart`，落地口径见 `docs/agent_mode.md`
   的「记忆总结轮次合并」小节）；被转义的 `~` 由 `unescapeMemoryEntryText`
   在解析产物上还原，存储与锚点仍是原始字节。
-  例外（不算占位符，不改写）：`<worldState>` / `<characterState>` /
-  `<memorySummary>` 是读取结果的**字面块标签**；
+  例外（不算占位符，不改写）：`<worldState>` / `<memorySummary>` 是读取结果的
+  **字面块标签**；
   真源见 `docs/prompt_v3_system.md` 顶部「不举例」与提示词文案文件 `prompt_v3_sections.dart`
   （Mod 文案不受此约定约束）；
 - **参数 schema 文案**沿用同一简明中文写法（如 `before` / `reason` 的说明）；
@@ -84,33 +84,32 @@
 
 ### 状态工具（`state/state_tools.dart`；当前注册世界 + 历史四件）
 
-**六个工具按栏目成对拆分**（每个栏目一个只读读取器 + 一个锚定式编辑器），
+**四个工具按栏目成对拆分**（每个栏目一个只读读取器 + 一个锚定式编辑器），
 全部作用于本轮「工作副本」（`AgentStateWorkingCopy`）。Lv.1 注册**世界状态 + 历史**
-两对（调研回合各读一次、维护回合各写一次）；角色两对是保留框架（角色状态由
-正文携带，当前没有档位注册它们）。
+两对（调研回合各读一次、维护回合各写一次）。**角色状态没有工具**（随正文
+`## 角色状态` 小节携带；Lv.2 遗留的角色读写两件已删除）。
 工具调用在流式响应中**即时预览**（卡片随 `output_item.added` / 参数增量出现），
 执行完成后展示成功 / 错误结果。
 
 | 栏目 | 读取器 | 编辑器 |
 |---|---|---|
 | 世界状态 | `narrchat_readWorldState` | `narrchat_editWorldState` |
-| 角色状态 | `narrchat_readCharacterState` | `narrchat_editCharacterState` |
 | 历史（记忆总结） | `narrchat_readHistory` | `narrchat_editHistory` |
 
 **注册顺序 = 读取器在前、编辑器在后**（`buildStateTools(copy, sections: ...)`），
 `AgentModeProfile.toolSections` 决定注册哪些栏目：当前档位传 `[worldState,
-memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」；角色两对不注册。
+memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」。
 `promptToolNames` 与它逐项一致（名字投影，供 system 的简要工具指南使用）。
 
 | 工具 | 参数 | 语义 / 校验 |
 |---|---|---|
-| `narrchat_readWorldState` / `narrchat_readCharacterState` / `narrchat_readHistory` | `round`（可选，核对用） | **读取工作副本该栏目的当前渲染**（`<<<NARRCHAT_STATE round=N>>>` 包裹**单个** `<tag>` 块，空栏目标 `empty="true"`）。纯只读、幂等、无副作用：**调研回合各读一次**（= 上一轮库内状态；世界与历史在同一回合一起发出）；维护回合**不再重复读取**（写正文不改变状态，读到的那一份就是唯一锚点来源）。**真实注册**（模型必须先调它才能看到状态与锚点）；**每栏只保留最新一份**结果（同栏旧份自动剔除，且只有真正执行成功的读取才剔除旧份——被拒绝的重复读取不得顶掉已有锚点来源）。**维护回合**对「本轮已提供过全文的栏目」的读取调用被**拒绝执行**（回一条说明 + 工具框 ✕，不计入缺项清单）——调研回合已提供过某栏全文时，维护回合对该栏的重复读取同样被拒绝；未提供过的栏目（漏读 / 参数被截断）照常执行 |
-| `narrchat_editWorldState` / `narrchat_editCharacterState` / `narrchat_editHistory` | 仅 `edits[]`（工具自身已绑定栏目，**无 `section` 参数**） | **锚定式**行编辑：`op=append`（newLine 追加到栏目末尾，历史条目固定用、空的世界状态首次写入也用它）/ `set`（`before` 整行/连续多行逐字锚定 → `newLine` 替换）/ `insertAfter`（`before` 锚定 → 其后插入）/ `delete`（`before` 锚定删除）/ `noChange`（**必须带非空 `reason`**，登记进 `declaredUnchanged`；**最后手段**，历史栏不接受）/ `reset`（整栏目替换，仅限空栏目或明确重排）。`before` 锚点必须来自**该栏目读取器**的结果，三级匹配：逐字行 → 归一化行（折叠空白与全/半角标点）→ 归一化行内子串；未命中 → 报错并回传**该栏目当前全文**（≤400 行）供重锚；不唯一 → 报错（列出命中行号）；同调用内按顺序应用（先插入的内容可被后续编辑引用）；事务化（任一失败整体不提交）；**历史**变更后必须恰含一条本轮（轮次 = N）条目 `- {轮次} \| {时间} \| {记忆内容}`（Lv.1 在**维护回合**用 `op=append` 落入**恰好一条**本轮条目，{时间} = 正文 `## 当前时间`；条目解析新旧格式兼容）。**档位驱动的合并**：档位 > 0 且未合并条目达到 `2×档位` 时，维护回合指令会要求把最旧的若干条用区间形态 `- {开头轮} - {结尾轮} \| {开头轮时间} ~ {结尾轮时间} \| {记忆内容}` 合并（一个区间一条 `op=set`，`before` = 该区间各条原文用 `\n` 连接），合并未落地时维护不判完成（回合数用尽转常驻提示）；工具描述只在「本轮指令要求合并时」才引导该手法。旧的 `line` 行号参数已被移除，携带时明确报错引导改用 `before` / `append` |
+| `narrchat_readWorldState` / `narrchat_readHistory` | `round`（可选，核对用） | **读取工作副本该栏目的当前渲染**（`<<<NARRCHAT_STATE round=N>>>` 包裹**单个** `<tag>` 块，空栏目标 `empty="true"`）。纯只读、幂等、无副作用：**调研回合各读一次**（= 上一轮库内状态；世界与历史在同一回合一起发出）；维护回合**不再重复读取**（写正文不改变状态，读到的那一份就是唯一锚点来源）。**真实注册**（模型必须先调它才能看到状态与锚点）；**每栏只保留最新一份**结果（同栏旧份自动剔除，且只有真正执行成功的读取才剔除旧份——被拒绝的重复读取不得顶掉已有锚点来源）。**维护回合**对「本轮已提供过全文的栏目」的读取调用被**拒绝执行**（回一条说明 + 工具框 ✕，不计入缺项清单）——调研回合已提供过某栏全文时，维护回合对该栏的重复读取同样被拒绝；未提供过的栏目（漏读 / 参数被截断）照常执行 |
+| `narrchat_editWorldState` / `narrchat_editHistory` | 仅 `edits[]`（工具自身已绑定栏目，**无 `section` 参数**） | **锚定式**行编辑：`op=append`（newLine 追加到栏目末尾，历史条目固定用、空的世界状态首次写入也用它）/ `set`（`before` 整行/连续多行逐字锚定 → `newLine` 替换）/ `insertAfter`（`before` 锚定 → 其后插入）/ `delete`（`before` 锚定删除）/ `noChange`（**必须带非空 `reason`**，登记进 `declaredUnchanged`；**最后手段**，历史栏不接受）/ `reset`（整栏目替换，仅限空栏目或明确重排）。`before` 锚点必须来自**该栏目读取器**的结果，三级匹配：逐字行 → 归一化行（折叠空白与全/半角标点）→ 归一化行内子串；未命中 → 报错并回传**该栏目当前全文**（≤400 行）供重锚；不唯一 → 报错（列出命中行号）；同调用内按顺序应用（先插入的内容可被后续编辑引用）；事务化（任一失败整体不提交）；**历史**变更后必须恰含一条本轮（轮次 = N）条目 `- {轮次} \| {时间} \| {记忆内容}`（Lv.1 在**维护回合**用 `op=append` 落入**恰好一条**本轮条目，{时间} = 正文 `## 当前时间`；条目解析新旧格式兼容）。**档位驱动的合并**：档位 > 0 且未合并条目达到 `2×档位` 时，维护回合指令会要求把最旧的若干条用区间形态 `- {开头轮} - {结尾轮} \| {开头轮时间} ~ {结尾轮时间} \| {记忆内容}` 合并（一个区间一条 `op=set`，`before` = 该区间各条原文用 `\n` 连接），合并未落地时维护不判完成（回合数用尽转常驻提示）；工具描述只在「本轮指令要求合并时」才引导该手法。旧的 `line` 行号参数已被移除，携带时明确报错引导改用 `before` / `append` |
 
 **世界状态与历史编辑器的文本编辑规则同源**：规则文案（锚点要求、`op` 语义、
 事务口径）只在 `state/state_edit_rules.dart` 写一次，两条 `description` 各拼
 「本栏特有要求」；执行路径同为 `_SectionEditTool.run` + `applyEdits`，报错也由
-同一处产出。角色编辑器保持框架原样（不注册、描述与实现不进本次收敛）。
+同一处产出。角色状态没有编辑器（随正文携带）。
 
 **状态编辑只允许在第二步维护执行**：第一步（调研 / 正文）对任一状态编辑器的
 调用一律拒绝，避免正文前抢写导致重复条目 / 旧值。**当前时间不设工具**：属于正文
@@ -143,13 +142,13 @@ memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」
 ## 缺口判定（`state/state_coverage.dart`）
 
 `inspectState` 只看应用侧事实（`touchedSections` / `declaredUnchanged` /
-`sectionText` 与 `sectionBaseText` 比对 / 出场角色块是否逐字节未变），产出
+`sectionText` 与 `sectionBaseText` 比对），产出
 `StateGap` 列表：每个缺口同时给出面向模型的 `modelText`（**简明中文**、
 不加语言标记，并**点名该栏对应的编辑器**；保留 `<worldState>` 一类小写块标签，
 维护回合清单的优先级排序依赖它）与面向用户的 `uiText`。
 模型说「已更新」不算更新。判定范围由调用方传入：当前档位判定**世界状态 + 历史**
-两栏、关闭角色块懒修改检查（角色由正文携带）。`sectionUnchanged` 因此对世界状态
-生效；`lazyCharacters` 懒修改检查作为框架保留，当前不触发。当前时间属于正文，
+两栏。`sectionUnchanged` 因此对世界状态生效；角色状态随正文携带，**没有工具、
+也没有角色块级别的检查**（Lv.2 的 `lazyCharacters` 已删除）。当前时间属于正文，
 不参与判定。
 
 ## 提示词里的通用规则（仅 Agent 档位）
@@ -176,8 +175,8 @@ memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」
 
 状态工具的**名字单一真源**在 `state/state_tool_names.dart`（提示词契约、工具注册、
 缺口指令都引用它）；栏目 ↔ 工具名的映射由 `state_tools.dart` 的
-`agentReadToolName` / `agentEditToolName` 提供。六个工具名都保留，当前注册
-世界 + 历史四件；角色两件是后续档位的框架。
+`agentReadToolName` / `agentEditToolName` 提供。当前只有世界 / 历史四个工具名
+（角色状态没有工具；Lv.2 的角色工具已删除）。
 
 注意：文件 / 类名（`web_search_tool.dart` / `WebSearchTool`）为**公共代码面**，与线上工具名无关，保持稳定不动。
 
@@ -189,16 +188,16 @@ memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」
    传入栏目清单，当前清单是世界 + 历史），Agent 工具集 = 注册的状态工具 +
    联网工具（各步共用同一份 `tools`，保证前缀逐字节一致）；
 3. 新增**档位**：扩展 `AgentModeLevel` + `AgentModeProfile`（提示词模式、
-   工具栏目、正文禁用标题、历史消息形态都从档案取）；六工具与多栏目缺口判定
+   工具栏目、正文禁用标题、历史消息形态都从档案取）；四个工具与两栏缺口判定
    可以直接复用，只要把对应栏目放进 `toolSections`。若新增**栏目**，还需扩展
    `AgentStateSection`（工作副本字段 / 渲染 / 校验）与提示词契约；
    新增的**现役编辑栏**若要并入共用规则，把它的描述改为「栏目点名 +
-   `stateEditRuleText(readToolName: …)` + 本栏特有要求」即可（角色栏暂不并入）；
+   `stateEditRuleText(readToolName: …)` + 本栏特有要求」即可；
 4. 新增 / 更新测试：`test/agent_runner_test.dart`（Chat 循环与失败语义）、
    `test/agent_round_runner_test.dart`（两步流程 / 批处理 / 缺口 / 降级 /
    链式 / 正文采纳制）、`test/agent_state_working_copy_test.dart`（锚点唯一匹配 /
    字节级保留 / `noChange`+`reason` / 区块与禁用标题一致性）、
-   `test/state_tools_test.dart`（六工具契约 + 世界 / 历史共用规则文案）、
+   `test/state_tools_test.dart`（四工具契约 + 世界 / 历史共用规则文案）、
    `test/state_coverage_test.dart`（缺口与判定范围）、`test/agent_round_test.dart`
    与 `test/agent_over_chat_test.dart`（provider 集成：两步请求体、两栏工具与
    统一入库）、`test/wire_messages_test.dart` / `test/ai_response_parser_test.dart`

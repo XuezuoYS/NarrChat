@@ -27,7 +27,6 @@ void main() {
   AgentStateWorkingCopy workingCopy() => AgentStateWorkingCopy(
         roundIndex: 2,
         lastRound: lastRound,
-        categoryNames: const ['主角'],
       );
 
   AiToolCall editCall(
@@ -920,7 +919,6 @@ void main() {
             '- 10 | 第十天 | 十',
         currentTime: '第十天',
       ),
-      categoryNames: const ['主角'],
     );
     final plan = planMemoryMerge(
       memoryText: copy.memorySummary,
@@ -980,7 +978,6 @@ void main() {
             '- 10 | 第十天 | 十',
         currentTime: '第十天',
       ),
-      categoryNames: const ['主角'],
     );
     final plan = planMemoryMerge(
       memoryText: copy.memorySummary,

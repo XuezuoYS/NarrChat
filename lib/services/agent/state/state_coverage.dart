@@ -3,91 +3,64 @@ import 'state_tools.dart';
 
 /// 状态维护缺口：正文产出后判断维护步还要修什么。
 ///
-/// 判定完全基于应用侧工作副本（谁被编辑过 / 谁被声明过无变化 / 角色块是否
-/// 逐字节没动），**不依赖模型自述**——模型说「已更新」不算更新。
+/// 判定完全基于应用侧工作副本（谁被编辑过 / 谁被声明过无变化 / 栏目是否逐字节
+/// 没动），**不依赖模型自述**——模型说「已更新」不算更新。
 /// 当前时间属于**正文**（`## 当前时间` 小节由模型输出、应用解析写入），
 /// 故不在此判定范围内；时间缺失时正文沿用上一轮时间（不算缺口）。
 ///
 /// 判定范围由 [inspectState] 的 `sections` 决定（档位差异）：
-/// - 当前唯一 Agent 档位（Lv.1）：世界状态 + 历史（记忆总结）两栏由工具维护，
-///   角色状态由正文携带，故判定 `{worldState, memorySummary}` 且关闭懒修改检查；
-/// - 角色状态的懒修改检查（`lazyCharacters`）**保留为框架**：角色工具当前不
-///   注册，这部分逻辑暂时不会在应用里触发，留给后续档位直接复用。
+/// 当前唯一 Agent 档位（Lv.1）托管**世界状态 + 历史（记忆总结）**两栏。
+/// 角色状态随正文携带，**没有工具、也没有角色块级别的检查**（Agent Lv.2 的角色
+/// 工具与懒修改检查已随该档位一起删除）。
 enum StateGapKind {
   /// 栏目本轮完全没被处理（既没编辑，也没 `op=noChange` 声明）。
   sectionUntouched,
 
   /// 栏目本轮与上一轮逐字节相同（含只声明 noChange 的情形）。
   sectionUnchanged,
-
-  /// 本轮剧情里出现的具名角色，其 `## 角色名` 块与上一轮逐字节相同。
-  lazyCharacters,
 }
 
 /// 单个缺口：同时给出面向模型的指令行 [modelText] 与面向用户的提示行 [uiText]。
 class StateGap {
-  const StateGap({required this.kind, this.section, this.names = const []});
+  const StateGap({required this.kind, required this.section});
 
   final StateGapKind kind;
 
-  /// 缺口所属栏目（[StateGapKind.lazyCharacters] 时为 null）。
-  final AgentStateSection? section;
-
-  /// 涉及的角色名（仅 [StateGapKind.lazyCharacters]）。
-  final List<String> names;
-
-  String get sectionLabel => section?.label ?? '';
-
-  /// 角色名展示文本（最多 6 个，避免提示过长）。
-  String get namesText => names.take(6).join('、');
+  /// 缺口所属栏目。
+  final AgentStateSection section;
 
   /// 面向模型：**简明中文**（v3 口径：撤销中英双语，英文只保留工具名与状态块标签）。
   ///
-  /// 工具名按栏目取（六个工具按栏目拆分后，「该调哪个编辑器」本身也是信息；
-  /// 当前档位用世界 / 历史两个编辑器，角色那一栏为保留框架）。
+  /// 工具名按栏目取（栏目拆分后，「该调哪个编辑器」本身也是信息）。
   /// 文案里保留 `<${section.tag}>` 小写标签，维护回合清单的优先级排序依赖它。
   String get modelText {
-    final editTool = section == null ? '' : agentEditToolName(section!);
+    final editTool = agentEditToolName(section);
     return switch (kind) {
       StateGapKind.sectionUntouched =>
-        '「<${section!.tag}>」栏目本轮既没编辑、也没声明无变化。'
+        '「<${section.tag}>」栏目本轮既没编辑、也没声明无变化。'
             '请对该栏目调用一次 $editTool'
             '（确实没变就写 `op=noChange` + 非空 `reason`）。',
       StateGapKind.sectionUnchanged =>
-        '「<${section!.tag}>」栏目与上一轮逐字节相同，可剧情已经推进了。'
+        '「<${section.tag}>」栏目与上一轮逐字节相同，可剧情已经推进了。'
             '请用 $editTool 按最新读取结果里的原文锚点做**实际**编辑。',
-      StateGapKind.lazyCharacters =>
-        '本轮出场的这些角色（$namesText）的角色块与上一轮逐字节相同，'
-            '但正文里他们确实有动向：现在逐个 `## 角色名` 块**实际**编辑——'
-            '正文改动了几行，就补几条 `op=set`（当前心理 / 当前状态 / 当前位置 / '
-            '好感度 / 伤势 / 物品 / 关系…），全部放进同一次 '
-            '$kEditCharacterStateToolName 调用。'
-            '只有某角色在正文里「只是被提及、完全没有新信息」时才允许对它声明 '
-            '`op=noChange` 并附逐条 `reason`；拿 `noChange` 回避可见变化会被再次点名，'
-            '属懒修改。',
     };
   }
 
   /// 面向用户：维护回合用尽后仍存在的缺项（常驻提示）。
   String get uiText => switch (kind) {
-        StateGapKind.sectionUntouched => '$sectionLabel本轮未更新',
-        StateGapKind.sectionUnchanged => '$sectionLabel本轮无实际变化',
-        StateGapKind.lazyCharacters => '角色未更新：$namesText',
+        StateGapKind.sectionUntouched => '${section.label}本轮未更新',
+        StateGapKind.sectionUnchanged => '${section.label}本轮无实际变化',
       };
 }
 
 /// 判定本轮状态维护缺口（返回空列表 = 维护步没有待修项）。
 ///
-/// [copy] 是本轮工作副本（各步已执行过的状态工具结果）；[story] 为已采纳正文
-/// （懒修改判定的输入）。[sections] 限定参与判定的栏目（缺省 = 三个栏目全部，
-/// 即已移除的 Lv.2 语义；当前档位显式传入「世界 + 历史」）；[checkLazy] 关闭时
-/// 跳过角色块比对（角色由正文携带的档位必须关闭，否则会对正文维护的栏目误报）。
+/// [copy] 是本轮工作副本（各步已执行过的状态工具结果）。[sections] 限定参与
+/// 判定的栏目（缺省 = 两个工具栏目全部，即 [AgentStateSection.values]）。
 /// 当前时间不参与判定（属于正文，见类文档）。
 List<StateGap> inspectState({
   required AgentStateWorkingCopy copy,
-  required String story,
   List<AgentStateSection>? sections,
-  bool checkLazy = true,
 }) {
   final gaps = <StateGap>[];
   for (final section in sections ?? AgentStateSection.values) {
@@ -98,8 +71,8 @@ List<StateGap> inspectState({
       continue;
     }
     // 做过真实编辑却整栏一字未动（set 回原值 / 删了又加回来）：视为无效编辑。
-    // 显式声明 noChange 属于合法路径（角色块级别的懒修改另有检查）；
-    // 记忆栏目的「本轮条目」把关在 applyEdits 内（失败会进模型反馈）。
+    // 显式声明 noChange 属于合法路径；记忆栏目的「本轮条目」把关在 applyEdits 内
+    // （失败会进模型反馈）。
     if (touched &&
         !declared &&
         section != AgentStateSection.memorySummary &&
@@ -107,41 +80,5 @@ List<StateGap> inspectState({
       gaps.add(StateGap(kind: StateGapKind.sectionUnchanged, section: section));
     }
   }
-  if (checkLazy) {
-    final lazy = lazyCharacterNames(
-      story: story,
-      previousCharacterState: copy.baseCharacterState,
-      currentCharacterState: copy.characterState,
-    );
-    if (lazy.isNotEmpty) {
-      gaps.add(StateGap(kind: StateGapKind.lazyCharacters, names: lazy));
-    }
-  }
   return gaps;
-}
-
-/// 本轮出场、且角色块与上一轮逐字节相同的具名角色（懒修改点名）。
-///
-/// 名称需 ≥2 字（避免「他」「刀」等误命中）且在正文中原样出现；
-/// 比对的是 `## 角色名` 之后的块正文（标题行本身不计）。
-List<String> lazyCharacterNames({
-  required String story,
-  required String previousCharacterState,
-  required String currentCharacterState,
-}) {
-  if (story.trim().isEmpty) return const [];
-  final before = {
-    for (final b in splitCharacterBlocks(previousCharacterState))
-      b.name: b.text,
-  };
-  final after = {
-    for (final b in splitCharacterBlocks(currentCharacterState)) b.name: b.text,
-  };
-  final names = <String>[];
-  for (final entry in after.entries) {
-    if (entry.key.trim().length < 2) continue;
-    if (!story.contains(entry.key)) continue;
-    if (before[entry.key] == entry.value) names.add(entry.key);
-  }
-  return names;
 }

@@ -159,9 +159,6 @@ void main() {
       expect(accord, contains('narrchat_editWorldState'));
       expect(accord, contains('narrchat_readHistory'));
       expect(accord, contains('narrchat_editHistory'));
-      // 角色工具仍不注册（正文携带）。
-      expect(accord, isNot(contains('narrchat_readCharacterState')));
-      expect(accord, isNot(contains('narrchat_editCharacterState')));
       // 批处理建议写在所有 Agent 档位共用的契约块里。
       expect(accord, contains('同一回合可发多个工具调用'));
       expect(accord, contains('同一次响应'));

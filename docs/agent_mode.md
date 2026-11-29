@@ -30,8 +30,8 @@
 
 档位语义的**单一映射**在 `AgentModeProfile`（`lib/services/agent/agent_mode_profile.dart`）：
 提示词模式、工具栏目、正文禁用标题、历史消息形态都从它取，各层不再散落档位判断。
-档案当前只映射关 / Lv.1 两档；角色状态的两个工具与懒修改检查作为后续档位的框架
-保留（见「已移除：Agent Lv.2」）。
+档案当前只映射关 / Lv.1 两档；工具栏目只有世界状态 + 历史
+（角色状态随正文携带，没有工具，见「已移除：Agent Lv.2」）。
 
 ## 模式与协议（全解耦）
 
@@ -296,8 +296,8 @@ Lv.1 的**世界状态**与**历史（记忆总结）**都走工具，角色状�
 
 当前判定**世界状态 + 历史（记忆总结）**两栏（`profile.toolSections`），
 `sectionUnchanged` 因此对世界状态生效（改了但一字未动 = 无效编辑）。
-角色那栏仍由正文携带，`lazyCharacters` 懒修改检查（角色块逐字节比对）作为后续
-档位的框架保留，当前不触发（见「已移除：Agent Lv.2」）。
+角色状态随正文携带，**没有工具、也没有角色块级别的检查**（Lv.2 的
+`lazyCharacters` 懒修改检查已随该档位一起删除）。
 
 当前时间**不参与**缺口判定：它属于正文（`## 当前时间` 小节），
 缺失时工作副本沿用上一轮时间（正文质量问题，不作状态缺口）。
@@ -329,11 +329,11 @@ Lv.1 的**世界状态**与**历史（记忆总结）**都走工具，角色状�
 - **思考块**（`reasoning` 条目）不参与上述剔除：它是服务商「带工具请求必须逐块
   回传」的硬要求（见上文「思考块回传」），每回合按**工具调用数**各发一块、
   按响应顺序累积（剔除过期读取调用时，其紧邻的那一块随笔随删）；
-- 读取结果只含**被请求的那一栏**块（`<worldState>` / `<characterState>` /
-  `<memorySummary>`，空栏目标 `empty="true"`），与 `Round` 字段一一对应；
-  时间不在其中（属于正文 `## 当前时间`）。
+- 读取结果只含**被请求的那一栏**块（`<worldState>` / `<memorySummary>`，
+  空栏目标 `empty="true"`）；角色状态与时间不在其中
+  （角色状态属正文 `## 角色状态`、时间属 `## 当前时间`）。
 - **不约束思考链**：提示词不限定思考的语言与写法（不要求「思考用英文」一类），
-  思考链不是输出内容；功能性步骤照旧（调研回合读一次记忆、正文**立刻**写、
+  思考链不是输出内容；功能性步骤照旧（调研回合读两栏、正文**立刻**写、
   维护回合只在第二步做）。
   思考块本身会随回合回传（服务商要求，见「思考块回传」），因此它同样计入输入
   token 与缓存前缀。
@@ -486,12 +486,12 @@ API`（Chat 通道为 `content[].thinking`）。这也解释了历史现象：�
 参考 DeepSeek Harness / Claude 系工具的行级定位机制——**不用行号**（LLM 数行号
 不可靠，是「改错行 / 记忆替换第一行」的根源），改为**原文锚点 + 唯一匹配**：
 
-- 六个工具**按栏目成对拆分**（世界 / 角色 / 历史各一读一写），编辑器只改
+- 四个工具**按栏目成对拆分**（世界 / 历史各一读一写），编辑器只改
   自己那一栏：`edits` 只携带**变更的行**；`before` 必须从**本栏目读取器**的
   结果中**逐字复制**（可含 `\n` 连接连续多行）。当前注册**世界 + 历史**两对
   （`narrchat_readWorldState` / `narrchat_editWorldState`、
-  `narrchat_readHistory` / `narrchat_editHistory`），角色那一对是保留框架
-  （见「已移除：Agent Lv.2」）。匹配三级递进：逐字行 →
+  `narrchat_readHistory` / `narrchat_editHistory`）；角色状态没有工具
+  （随正文携带，见「已移除：Agent Lv.2」）。匹配三级递进：逐字行 →
   归一化行（折叠空白与全/半角标点）→ 归一化行内子串；
   - 未命中 → 报错（提示逐字复制 + 当前行数 + **该栏目当前全文**供重锚，至多 400 行）；
   - 不唯一 → 报错（列出命中行号，引导补充唯一上下文）；
@@ -630,24 +630,23 @@ API`（Chat 通道为 `content[].thinking`）。这也解释了历史现象：�
 
 早期版本还有一档「Agent Lv.2」（完整 Agent）：世界 / 角色 / 历史**六工具**
 （每栏一读一写）、正文只写 3 个小节（剧情 / 推荐行动 / 当前时间）、
-维护回合按缺口驱动。这一档已从产品移除，设置页只剩「无 / Agent Lv.1」；
-六工具里的**世界 + 历史两对**已在 Lv.1 现役（调研回合读、维护回合写），
-只有角色那一对仍是框架。
+维护回合按缺口驱动。这一档已从产品移除，设置页只剩「无 / Agent Lv.1」。
 
 **旧配置一律回落「关」**：`agentModeLevel` 读到 `2`、读到非 int 或其它未知值，
 都按关闭处理；更早的布尔键 `agentModeEnabled`（`true` 曾代表 Lv.2）已不再作为
 迁移来源，升级后同样回落「关」。读取不写盘，想用 Lv.1 需要用户自己在设置里选。
 
-下面这些代码**保留为后续档位的框架，当前不注册 / 不使用**：
+Lv.2 的**代码遗留已全部删除**（不再作为「框架」保留）：
 
-- 角色状态的两个工具：`NarrchatReadCharacterStateTool` /
-  `NarrchatEditCharacterStateTool` 与其工具名（`state/state_tools.dart`、
-  `state/state_tool_names.dart`）——Lv.1 只注册世界 / 历史四件；
-- 缺口判定：`state_coverage.dart` 的多栏目判定（当前只传入世界 + 历史两栏）与
-  `lazyCharacters` 懒修改检查；
-- 历史形态：`AssistantHistoryShape.agentStoryOnly` 与
-  `AiResponseParser.serializeAgentBody`（每轮只序列化正文三小节）；
-- 维护清单排序：`problemPriority` 里的角色优先级。
+- 角色状态的两个工具 `NarrchatReadCharacterStateTool` /
+  `NarrchatEditCharacterStateTool` 与工具名——现在只有世界 / 历史四个状态工具，
+  角色状态随正文 `## 角色状态` 小节携带；
+- 角色块级别的懒修改检查（`lazyCharacters` / `splitCharacterBlocks` /
+  `checkLazy`）——缺口判定只剩「栏目未触及 / 逐字节未变」两类；
+- 三小节历史形态 `AssistantHistoryShape.agentStoryOnly` 与
+  `AiResponseParser.serializeAgentBody`——历史消息只有 Chat 6 区块与
+  Agent 4 区块两种形态；
+- 维护清单排序里的角色优先级——现在只按 历史 > 世界 > 其他 排序。
 
 提示词侧不再有 Lv.2 模板：`PromptMode` 只有 `chat` / `agentLv1`，阶段回合里也没有
 Lv.2 的正文 / 维护文案。
