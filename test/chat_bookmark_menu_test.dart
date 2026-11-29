@@ -20,6 +20,23 @@ void main() {
     });
     await pumpChatScreen(tester, stack: stack);
 
+    // 顶栏三个图标的视觉尺寸必须一致（书签不能比书籍设置 / 通用设置小）。
+    final bookmarkIconSize = tester.getSize(
+      find.descendant(
+        of: find.byKey(const ValueKey('chat-bookmark-entry')),
+        matching: find.byType(Icon),
+      ),
+    );
+    final bookSettingsIconSize = tester.getSize(
+      find.descendant(of: find.byTooltip('书籍设置'), matching: find.byType(Icon)),
+    );
+    final appSettingsIconSize = tester.getSize(
+      find.descendant(of: find.byTooltip('设置'), matching: find.byType(Icon)),
+    );
+    expect(bookmarkIconSize, const Size(24, 24));
+    expect(bookmarkIconSize, bookSettingsIconSize);
+    expect(bookmarkIconSize, appSettingsIconSize);
+
     await tester.longPress(find.text('第 2 轮的剧情正文。'));
     await tester.pumpAndSettle();
 

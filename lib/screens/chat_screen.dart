@@ -54,6 +54,7 @@ import '../widgets/anchored_popup.dart';
 import '../widgets/app_menu.dart';
 import '../widgets/app_notice_overlay.dart';
 import '../widgets/brand_logo.dart';
+import '../widgets/bookmark_count_icon.dart';
 import '../widgets/bookmark_dialogs.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/composer_input_mode.dart';
@@ -3090,14 +3091,9 @@ class _ChatScreenState extends State<ChatScreen>
         if (book != null) ...[
           Consumer<BookmarkProvider>(
             builder: (context, bookmarks, _) {
-              final count = bookmarks.bookmarks.length;
               return IconButton(
                 key: const ValueKey('chat-bookmark-entry'),
-                icon: Badge(
-                  isLabelVisible: count > 0,
-                  label: Text(count > 99 ? '99+' : '$count'),
-                  child: const Icon(Icons.bookmark_border, size: 20),
-                ),
+                icon: BookmarkCountIcon(count: bookmarks.bookmarks.length),
                 tooltip: '书签',
                 onPressed: () => _openBookmarks(book),
               );

@@ -5,6 +5,7 @@ import 'package:narrchat/providers/bookmark_provider.dart';
 import 'package:narrchat/providers/round_provider.dart';
 import 'package:narrchat/screens/bookmarks_page.dart';
 import 'package:narrchat/theme/app_theme.dart';
+import 'package:narrchat/widgets/collapsible_content.dart';
 import 'package:provider/provider.dart';
 
 import 'helpers/chat_harness.dart';
@@ -178,6 +179,47 @@ void main() {
     expect(firstY, lessThan(secondY));
     expect(secondY, lessThan(thirdY));
     expect(harness.jumpedRound, isNull);
+    await flushNotices(tester);
+  });
+
+  testWidgets('正文预览收起不超过两行，可展开 / 再收起', (tester) async {
+    await prepare(
+      tester,
+      seed: (stack, bookUuid) async {
+        await stack.seedRound(
+          bookUuid,
+          roundIndex: 1,
+          uuid: 'g1',
+          aiNarrative: '很长的正文。' * 200,
+        );
+        await stack.seedBookmark(bookUuid, generationUuid: 'g1');
+      },
+    );
+    await openPage(tester);
+
+    final content = find.byType(CollapsibleContent);
+    expect(content, findsOneWidget);
+    final collapsed = tester.renderObject<RenderCollapsibleContent>(content);
+    final lineHeight = collapsed.lineHeight;
+    expect(collapsed.needsCollapse, isTrue);
+    expect(lineHeight, greaterThan(0));
+    expect(
+      collapsed.size.height,
+      lessThanOrEqualTo(lineHeight * 2 + 1),
+      reason: '收起时最多露出两行',
+    );
+    expect(find.text('展开全文'), findsOneWidget);
+
+    await tester.tap(find.text('展开全文'));
+    await tester.pumpAndSettle();
+    final expanded = tester.renderObject<RenderCollapsibleContent>(content);
+    expect(expanded.size.height, greaterThan(lineHeight * 2 + 1));
+    expect(find.text('收起'), findsOneWidget);
+
+    await tester.tap(find.text('收起'));
+    await tester.pumpAndSettle();
+    final recollapsed = tester.renderObject<RenderCollapsibleContent>(content);
+    expect(recollapsed.size.height, lessThanOrEqualTo(lineHeight * 2 + 1));
     await flushNotices(tester);
   });
 

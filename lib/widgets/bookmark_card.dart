@@ -31,8 +31,8 @@ class BookmarkCard extends StatefulWidget {
 }
 
 class _BookmarkCardState extends State<BookmarkCard> {
-  /// 收起时展示的正文行数。
-  static const int _collapsedLines = 6;
+  /// 收起时展示的正文行数（书签页只做“预览”，完整正文留给展开 / 跳转）。
+  static const int _collapsedLines = 2;
 
   final GlobalKey _contentKey = GlobalKey();
 
