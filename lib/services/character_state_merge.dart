@@ -26,6 +26,31 @@
 /// 当成输出范例整块照抄；全量模式仍用成品格式。
 library;
 
+/// 角色状态增量合并的结果：合并后全文 + 各角色变化名单。
+///
+/// 名单只统计**真的落地**的变化（同名正文相同、空正文、删除不存在的角色都不算）；
+/// 顺序按增量里首次出现的顺序去重。
+class CharacterStateMergeResult {
+  /// 合并后的完整状态栏（无变化时就是传入的 base 原文）。
+  final String text;
+
+  /// 正文有更新（但角色仍在）的名字。
+  final List<String> changedNames;
+
+  /// 新增的角色名。
+  final List<String> addedNames;
+
+  /// 被删除的角色名。
+  final List<String> deletedNames;
+
+  const CharacterStateMergeResult({
+    required this.text,
+    this.changedNames = const [],
+    this.addedNames = const [],
+    this.deletedNames = const [],
+  });
+}
+
 /// 角色状态增量合并（纯函数，无 Flutter 依赖）。
 class CharacterStateMerge {
   CharacterStateMerge._();
@@ -56,24 +81,76 @@ class CharacterStateMerge {
   ///
   /// [categoryOrder] 是本书的角色类别顺序（`book.roleCategories` 的类别名），
   /// 只用于给**新类别**找插入位置；已有类别保持原顺序。未知类别追加到末尾。
+  ///
+  /// 这是 [merge] 的文本快捷入口；需要“哪些角色变了”时用 [merge]。
   static String apply({
     required String base,
     required String delta,
     List<String> categoryOrder = const [],
+  }) => merge(base: base, delta: delta, categoryOrder: categoryOrder).text;
+
+  /// 把 [delta] 合并进 [base]，同时报告变更 / 新增 / 删除的角色名。
+  ///
+  /// [categoryOrder] 是本书的角色类别顺序（`book.roleCategories` 的类别名），
+  /// 只用于给**新类别**找插入位置；已有类别保持原顺序。未知类别追加到末尾。
+  ///
+  /// 名单只统计**真的落地**的变化：
+  /// - 同名角色正文不同 → [CharacterStateMergeResult.changedNames]；
+  /// - 基础状态里没有的新角色 → [CharacterStateMergeResult.addedNames]；
+  /// - `<<< Delete. >>>` 真正删掉的角色 → [CharacterStateMergeResult.deletedNames]；
+  /// - 正文相同、空正文、删除不存在的角色都不进名单。
+  static CharacterStateMergeResult merge({
+    required String base,
+    required String delta,
+    List<String> categoryOrder = const [],
   }) {
-    if (delta.trim().isEmpty) return base;
+    if (delta.trim().isEmpty) return CharacterStateMergeResult(text: base);
     final baseDoc = _Document.parse(base);
     final deltaDoc = _Document.parse(delta);
+    final baseNames = <String>{
+      for (final category in baseDoc.categories)
+        for (final entry in category.entries) _key(entry.name),
+    };
+    final changedNames = <String>{};
+    final addedNames = <String>{};
+    final deletedNames = <String>{};
     var changed = false;
+
+    /// 记录一个“最终仍存在”的角色：基础里本来有 → 变更；基础里没有 → 新增。
+    void markPresent(String name, {required bool existedBefore}) {
+      // 删除后又被加回：以“最终仍在”为准，从删除名单里摘掉。
+      deletedNames.remove(name);
+      if (existedBefore) {
+        addedNames.remove(name);
+        changedNames.add(name);
+      } else {
+        addedNames.add(name);
+      }
+    }
+
+    /// 记录一次真实删除；增量里自己加入、随后又删掉的角色净变化为零，不进名单。
+    void markDeleted(String name) {
+      if (!baseNames.contains(name)) {
+        addedNames.remove(name);
+        changedNames.remove(name);
+        return;
+      }
+      changedNames.remove(name);
+      deletedNames.add(name);
+    }
 
     for (final deltaCategory in deltaDoc.categories) {
       for (final deltaEntry in deltaCategory.entries) {
         final body = _trimLines(deltaEntry.bodyLines).join('\n');
         final name = _key(deltaEntry.name);
         if (name.isEmpty || body.isEmpty) continue;
+        final existedBefore = baseNames.contains(name);
 
         if (isDeleteBlock(body)) {
-          if (_removeByName(baseDoc, name)) changed = true;
+          if (_removeByName(baseDoc, name)) {
+            changed = true;
+            markDeleted(name);
+          }
           continue;
         }
 
@@ -86,6 +163,7 @@ class CharacterStateMerge {
             ..clear()
             ..addAll(body.split('\n'));
           changed = true;
+          markPresent(deltaEntry.name, existedBefore: existedBefore);
           continue;
         }
 
@@ -101,12 +179,18 @@ class CharacterStateMerge {
         entry.bodyLines.addAll(body.split('\n'));
         category.entries.add(entry);
         changed = true;
+        markPresent(deltaEntry.name, existedBefore: existedBefore);
       }
     }
 
-    if (!changed) return base;
+    if (!changed) return CharacterStateMergeResult(text: base);
     _removeEmptyCategories(baseDoc);
-    return baseDoc.render();
+    return CharacterStateMergeResult(
+      text: baseDoc.render(),
+      changedNames: List.unmodifiable(changedNames),
+      addedNames: List.unmodifiable(addedNames),
+      deletedNames: List.unmodifiable(deletedNames),
+    );
   }
 
   /// 同名角色全局唯一的匹配键：只去首尾空白，标点 / 大小写 / 全半角原样保留。

@@ -255,4 +255,62 @@ void main() {
       }
     });
   });
+
+  group('merge 角色名单', () {
+    test('变更 / 新增 / 删除同时出现，文本与 apply 一致', () {
+      const delta =
+          '# 主角\n## 林远\n- 气血：70\n'
+          '## 顾青\n- 身份：剑修\n'
+          '# NPC\n## 赵浩\n<<< Delete. >>>';
+      final result = CharacterStateMerge.merge(base: compactBase, delta: delta);
+      expect(result.changedNames, ['林远']);
+      expect(result.addedNames, ['顾青']);
+      expect(result.deletedNames, ['赵浩']);
+      expect(
+        result.text,
+        CharacterStateMerge.apply(base: compactBase, delta: delta),
+      );
+    });
+
+    test('正文相同 → 名单为空且原文返回', () {
+      final result = CharacterStateMerge.merge(
+        base: compactBase,
+        delta: '# 主角\n## 林远\n- 气血：80',
+      );
+      expect(result.changedNames, isEmpty);
+      expect(result.addedNames, isEmpty);
+      expect(result.deletedNames, isEmpty);
+      expect(result.text, compactBase);
+    });
+
+    test('同一角色在增量里重复出现只记一次', () {
+      final result = CharacterStateMerge.merge(
+        base: compactBase,
+        delta: '# 主角\n## 林远\n- 气血：70\n## 林远\n- 气血：60',
+      );
+      expect(result.changedNames, ['林远']);
+      expect(result.addedNames, isEmpty);
+      expect(result.deletedNames, isEmpty);
+    });
+
+    test('删除不存在的角色不进名单', () {
+      final result = CharacterStateMerge.merge(
+        base: compactBase,
+        delta: '# NPC\n## 不存在\n<<< Delete. >>>',
+      );
+      expect(result.deletedNames, isEmpty);
+      expect(result.text, compactBase);
+    });
+
+    test('空增量 → 原文 + 空名单', () {
+      final result = CharacterStateMerge.merge(
+        base: compactBase,
+        delta: '  \n ',
+      );
+      expect(result.text, compactBase);
+      expect(result.changedNames, isEmpty);
+      expect(result.addedNames, isEmpty);
+      expect(result.deletedNames, isEmpty);
+    });
+  });
 }

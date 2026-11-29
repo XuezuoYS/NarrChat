@@ -3546,7 +3546,11 @@ class _ChatScreenState extends State<ChatScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (roundProvider.maintenanceCompletedFor(round.uuid)) ...[
-                        const _MaintenanceDoneHint(),
+                        _MaintenanceDoneHint(
+                          detail: roundProvider.maintenanceDetailFor(
+                            round.uuid,
+                          ),
+                        ),
                         const SizedBox(height: 8),
                       ],
                       if (warnings.isNotEmpty) ...[
@@ -5206,14 +5210,21 @@ class _MaintenanceStreamBox extends StatelessWidget {
   }
 }
 
-/// 维护成功后的灰色临时提示：只在内存里活到下一轮 / 关闭 APP。
+/// 维护成功后的灰色临时提示：标题 + 本次维护的实际改动。
+///
+/// 只在内存里活到下一轮 / 关闭 APP。详情由 `RoundProvider` 在落库成功时算好
+/// （记忆区间 / 世界行数 / 角色名单）；这里只负责拼接与展示。
 class _MaintenanceDoneHint extends StatelessWidget {
-  const _MaintenanceDoneHint();
+  /// 详情后缀（空串 = 只显示标题）。
+  final String detail;
+
+  const _MaintenanceDoneHint({this.detail = ''});
 
   @override
   Widget build(BuildContext context) {
+    final suffix = detail.trim();
     return Text(
-      '状态维护已完成',
+      suffix.isEmpty ? '状态维护已完成' : '状态维护已完成 · $suffix',
       key: const ValueKey('agent_maintenance_done'),
       style: TextStyle(
         fontSize: 12,

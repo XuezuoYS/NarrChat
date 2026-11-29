@@ -367,10 +367,11 @@ void main() {
     await waitSendDone(tester, provider);
   });
 
-  testWidgets('第二步维护：流式维护框可见，成功后出灰字「状态维护已完成」', (tester) async {
+  testWidgets('第二步维护：流式维护框可见，成功后出灰字「状态维护已完成」及详情', (tester) async {
     final maintenanceGate = Completer<void>();
     const story = '## 剧情演绎\n正文\n\n## 推荐行动\n行动\n\n'
-        '## 当前时间\n第二天 午时';
+        '## 当前时间\n第二天 午时\n\n'
+        '## 角色状态\n# 主角\n## 林远\n- 气血：70';
     final ai = _ScriptedStreamResponsesService([
       _prepareReadFrame(),
       _storyFrame(story),
@@ -403,7 +404,13 @@ void main() {
 
     expect(provider.agentMaintenanceActive, isFalse);
     expect(find.byKey(const ValueKey('agent_maintenance_done')), findsOneWidget);
-    expect(find.text('状态维护已完成'), findsOneWidget);
+    expect(
+      find.text(
+        '状态维护已完成 · 记忆条目：更新 1 条（新增 1 轮） · '
+        '世界状态：新增 1 行 · 角色：新增 林远',
+      ),
+      findsOneWidget,
+    );
     expect(provider.roundWarningsFor(1), isEmpty);
   });
 

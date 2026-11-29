@@ -25,6 +25,7 @@ import '../services/agent/agent_round_runner.dart';
 import '../services/agent/agent_runner.dart';
 import '../services/agent/agent_sub_model.dart';
 import '../services/agent/fetch_page_tool.dart';
+import '../services/agent/maintenance_summary.dart';
 import '../services/agent/narr_agent_tool.dart';
 import '../services/agent/state/agent_state_working_copy.dart';
 import '../services/agent/web_search_tool.dart';
@@ -115,6 +116,10 @@ class _BookGenState {
   /// 最近一次维护成功完成的代 uuid（内存态灰字提示）：
   /// 不写库，下一轮开始 / 关闭 APP 即消失。
   String? maintenanceCompletedUuid;
+
+  /// 维护完成灰字的详情后缀（与 [maintenanceCompletedUuid] 同生共死）：
+  /// 记忆区间 / 世界行数 / 角色名单，同样只在内存里。
+  String maintenanceCompletedDetail = '';
 
   /// RAW 轨迹：当前 Agent 回合的轮号 / 步 / 回合类型与序号。
   /// Chat 或非 Agent 请求保持 null / none。
@@ -343,6 +348,12 @@ class RoundProvider extends ChangeNotifier {
   bool maintenanceCompletedFor(String generationUuid) =>
       generationUuid.isNotEmpty &&
       _curGen?.maintenanceCompletedUuid == generationUuid;
+
+  /// 指定代维护完成提示的详情后缀（空串 = 无详情 / 不是该代）。
+  String maintenanceDetailFor(String generationUuid) =>
+      maintenanceCompletedFor(generationUuid)
+          ? (_curGen?.maintenanceCompletedDetail ?? '')
+          : '';
 
   /// 某轮当前应用代的提示行（库内 `round_stack.message`）。
   ///
@@ -1587,6 +1598,7 @@ class RoundProvider extends ChangeNotifier {
     gen.rawTurnIndex = null;
     // 上一轮的灰色「维护已完成」只在内存里活到下一轮开始。
     gen.maintenanceCompletedUuid = null;
+    gen.maintenanceCompletedDetail = '';
     gen.newReasoningBlockPending = true;
     gen.retryStatus = null;
     gen.rawExchanges.clear();
@@ -1700,19 +1712,27 @@ class RoundProvider extends ChangeNotifier {
       final rawCharacterState =
           agentSnapshot?.characterState ?? parsed.characterState;
       // 落库策略：
-      // - 默认：把「出场角色增量」按名字合并进上一轮完整状态；
+      // - 默认：把「出场角色增量」按名字合并进上一轮完整状态，并保留
+      //   变更 / 新增 / 删除名单供维护完成提示使用；
       // - 全量：模型已全量重写，原样落库；整块为空时保留上一轮（防漏块清空）。
-      final characterState = req.fullCharacterStateRewrite
-          ? (rawCharacterState.trim().isEmpty
-                ? (req.baseRound?.characterState ?? '')
-                : rawCharacterState)
-          : CharacterStateMerge.apply(
-              base: req.baseRound?.characterState ?? '',
-              delta: rawCharacterState,
-              categoryOrder: [
-                for (final category in b.roleCategories) category.name,
-              ],
-            );
+      final CharacterStateMergeResult? characterMerge;
+      final String characterState;
+      if (req.fullCharacterStateRewrite) {
+        characterMerge = null;
+        characterState = rawCharacterState.trim().isEmpty
+            ? (req.baseRound?.characterState ?? '')
+            : rawCharacterState;
+      } else {
+        final merged = CharacterStateMerge.merge(
+          base: req.baseRound?.characterState ?? '',
+          delta: rawCharacterState,
+          categoryOrder: [
+            for (final category in b.roleCategories) category.name,
+          ],
+        );
+        characterMerge = merged;
+        characterState = merged.text;
+      }
 
       final newRound = Round(
         bookUuid: b.uuid,
@@ -1745,6 +1765,18 @@ class RoundProvider extends ChangeNotifier {
         userImages: retained.images,
         createdAt: DateTime.now(),
       );
+      // 维护完成提示的详情后缀：只算「上一轮 → 本轮实际落库值」的差量，
+      // 因此展示的就是真正保存下来的结果。全量重写时 characterMerge 为 null，
+      // 提示里不统计角色（该设置下角色状态由模型整栏重写，应用不做逐角色合并）。
+      final maintenanceDetail = agent?.maintenanceCompleted == true
+          ? buildMaintenanceSummary(
+              baseWorldState: req.baseRound?.worldState ?? '',
+              worldState: newRound.worldState,
+              baseMemorySummary: req.baseRound?.memorySummary ?? '',
+              memorySummary: newRound.memorySummary,
+              characterMerge: characterMerge,
+            ).detailText
+          : '';
       // 结束态：生成期间的顶部警告随本轮落库为该「代」的提示（`warning` 级）。
       // Chat 模式无回炉机会：档位要求的记忆合并没落地 → 追加一条提示
       //（Agent 模式的同类判定在 `AgentRoundRunner` 内，避免重复提示）。
@@ -1779,6 +1811,7 @@ class RoundProvider extends ChangeNotifier {
       gen.maintenanceCompletedUuid = agent?.maintenanceCompleted == true
           ? generationUuid
           : null;
+      gen.maintenanceCompletedDetail = maintenanceDetail;
       gen.agentMaintenanceActive = false;
       gen.agentMaintenanceContent = '';
       _bumpVersions();

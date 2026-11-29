@@ -15,6 +15,7 @@ import 'package:narrchat/models/role_category.dart';
 import 'package:narrchat/models/round_send_intent.dart';
 import 'package:narrchat/providers/ai_settings_provider.dart';
 import 'package:narrchat/providers/experimental_settings_provider.dart';
+import 'package:narrchat/providers/prompt_settings_provider.dart';
 import 'package:narrchat/providers/round_provider.dart';
 import 'package:narrchat/services/agent/state/agent_state_working_copy.dart';
 import 'package:narrchat/services/agent/state/state_tools.dart';
@@ -235,6 +236,10 @@ void main() {
     expect(round.characterState, contains('- 气血：60'));
     expect(round.currentTime, '第二天 辰时');
     expect(round.memorySummary, '- 第1轮｜日期：第二天 辰时｜殿前递帖');
+    expect(
+      provider.maintenanceDetailFor(round.uuid),
+      '记忆条目：更新 1 条（新增 1 轮） · 世界状态：新增 1 行 · 角色：新增 林远',
+    );
     expect(provider.agentWarnings, isEmpty);
     expect(provider.rawExchangesFor(round.uuid), hasLength(3));
     // RAW 轨迹元数据：轮 → 步 → 回合。
@@ -331,6 +336,60 @@ void main() {
     );
     await restarted.loadRounds('b1');
     expect(restarted.maintenanceCompletedFor(round.uuid), isFalse);
+    expect(restarted.maintenanceDetailFor(round.uuid), isEmpty);
+  });
+
+  test('AGENT Lv.1 全量重写角色状态：完成详情不列角色', () async {
+    var calls = 0;
+    final ai = AiService(
+      client: MockClient((_) async {
+        calls++;
+        if (calls == 1) {
+          // 调研回合：两栏一起读（只读且齐全 → 调研结束）。
+          return sse([
+            ...readLines('fw', 'narrchat_readWorldState'),
+            ...readLines('fh', 'narrchat_readHistory'),
+            completed('resp_r'),
+            '',
+          ]);
+        }
+        if (calls == 2) {
+          return sse(story4Lines());
+        }
+        // 维护回合：世界 + 记忆各落一处。
+        return sse([
+          ...maintenanceLines(
+            entry: memoryEntry,
+            worldId: 'mw',
+            entryId: 'mm',
+          ),
+          completed('resp_m', input: 2, output: 2),
+          '',
+        ]);
+      }),
+    );
+    final provider = RoundProvider(
+      rounds: stack.repos.rounds,
+      books: stack.repos.books,
+      aiService: ai,
+      aiSettingsProvider: AiSettingsProvider(),
+      experimentalSettings: AgentModeSettings(level: AgentModeLevel.lv1),
+      promptSettings: PromptSettingsProvider(
+        initialFullCharacterStateRewrite: true,
+      ),
+      retryDelay: Duration.zero,
+    );
+    await provider.loadRounds('b1');
+
+    expect(await provider.sendRound(userInput: '走向主殿', book: book), isTrue);
+
+    final round = (await stack.repos.rounds.loadChain('b1')).rounds
+        .firstWhere((r) => r.roundIndex == 1);
+    // 全量模式：角色状态原样落库，不经过逐角色合并。
+    expect(round.characterState, '## 林远\n- 气血：60');
+    final detail = provider.maintenanceDetailFor(round.uuid);
+    expect(detail, isNot(contains('角色')));
+    expect(detail, '记忆条目：更新 1 条（新增 1 轮） · 世界状态：新增 1 行');
   });
 
   test('AGENT Lv.1 每轮都发维护请求：调研读史 → 正文 → 维护（RAW 3 回合）', () async {
