@@ -163,8 +163,9 @@ void main() {
       expect(accord, contains('narrchat_readHistory'));
       expect(accord, contains('narrchat_editHistory'));
       // 批处理建议写在所有 Agent 档位共用的契约块里。
-      expect(accord, contains('同一回合可发多个工具调用'));
+      expect(accord, contains('同一次响应中可包含多个工具调用'));
       expect(accord, contains('同一次响应'));
+      expect(accord, contains('一并发出'));
       // 输出区块契约：Agent 4 区块（无世界 / 记忆标题）。
       final contract = accord.substring(accord.indexOf('# 输出区块契约：'));
       expect(contract, contains('本轮采用 Agent 模式，分为先后两步，不得跳步'));

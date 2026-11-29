@@ -1,5 +1,6 @@
 import '../../../models/round.dart';
 import '../../../utils/memory_entry_format.dart';
+import 'state_tool_names.dart';
 
 /// 状态节区（工具 `section` 参数的合法取值）。
 ///
@@ -22,6 +23,18 @@ enum AgentStateSection {
 
   /// 快照块标签（与 [id] 同义，单独留出以便渲染格式将来调整时解耦）。
   String get tag => id;
+
+  /// 本栏目的读取器工具名（映射的唯一真源；提示词与工具注册共用）。
+  String get readToolName => switch (this) {
+        AgentStateSection.worldState => kReadWorldStateToolName,
+        AgentStateSection.memorySummary => kReadHistoryToolName,
+      };
+
+  /// 本栏目的编辑器工具名。
+  String get editToolName => switch (this) {
+        AgentStateSection.worldState => kEditWorldStateToolName,
+        AgentStateSection.memorySummary => kEditHistoryToolName,
+      };
 
   static AgentStateSection? parse(String? raw) {
     for (final s in AgentStateSection.values) {

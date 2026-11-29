@@ -149,8 +149,9 @@ void main() {
         capturedBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         final idx = capturedBodies.length;
         if (idx == 1) {
-          // 第 1 回合 = 调研：读一次历史（只读 → 调研结束）。
+          // 第 1 回合 = 调研：两栏一起读（只读且齐全 → 调研结束）。
           return sse([
+            ...readLines('r1w', 'narrchat_readWorldState'),
             ...readLines('r1', 'narrchat_readHistory'),
             completed('resp_r'),
             '',
@@ -261,6 +262,7 @@ void main() {
         calls++;
         if (calls == 1) {
           return sse([
+            ...readLines('r1w', 'narrchat_readWorldState'),
             ...readLines('r1', 'narrchat_readHistory'),
             completed('resp_r', input: 1, output: 1),
             '',
@@ -338,8 +340,9 @@ void main() {
         capturedBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         final idx = capturedBodies.length;
         if (idx == 1) {
-          // 调研回合：读一次历史 → **本回合只调读取器 → 调研立即结束**。
+          // 调研回合：两栏一起读 → **本回合只调读取器且齐全 → 调研立即结束**。
           return sse([
+            ...readLines('fc_rw', 'narrchat_readWorldState'),
             ...readLines('fc_r', 'narrchat_readHistory'),
             completed('resp_r'),
             '',
@@ -546,6 +549,7 @@ void main() {
               'rs_r1',
               'Need the history and a memory entry first.',
             ),
+            ...readLines('fc_1w', 'narrchat_readWorldState'),
             ...readLines('fc_1', 'narrchat_readHistory'),
             ...maintenanceLines(
               entry: memoryEntry,
@@ -605,7 +609,7 @@ void main() {
       for (var i = 0; i < input2.length; i++)
         if (input2[i]['type'] == 'function_call') i,
     ];
-    expect(callIndexes, hasLength(3));
+    expect(callIndexes, hasLength(4));
     for (final at in callIndexes) {
       expect(at, greaterThan(0));
       final block = input2[at - 1];
@@ -646,8 +650,9 @@ void main() {
           );
         }
         if (bodies.length == 1) {
-          // 调研回合：读一次历史（首回合没有续接基点）。
+          // 调研回合：两栏一起读（首回合没有续接基点）。
           return sse([
+            ...readLines('r1w', 'narrchat_readWorldState'),
             ...readLines('r1', 'narrchat_readHistory'),
             completed('resp_r', input: 1, output: 1),
             '',
@@ -753,8 +758,9 @@ void main() {
         bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
         calls++;
         if (calls == 1) {
-          // 调研回合：读史一次。
+          // 调研回合：两栏一起读。
           return sse([
+            ...readLines('r1w', 'narrchat_readWorldState'),
             ...readLines('r1', 'narrchat_readHistory'),
             completed('resp_r'),
             '',
@@ -849,6 +855,7 @@ void main() {
         calls++;
         if (calls == 1) {
           return sse([
+            ...readLines('r1w', 'narrchat_readWorldState'),
             ...readLines('r1', 'narrchat_readHistory'),
             completed('resp_r'),
             '',
@@ -947,8 +954,17 @@ void main() {
     final ai = AiService(
       client: MockClient((request) async {
         calls++;
+        if (calls == 1) {
+          // 调研回合：两栏一起读 → 调研结束，进入正文。
+          return sse([
+            ...readLines('r0w', 'narrchat_readWorldState'),
+            ...readLines('r0', 'narrchat_readHistory'),
+            completed('resp_r'),
+            '',
+          ]);
+        }
         if (calls == 2) {
-          // 调研结束后尝试提前写记忆（第一步会被拒绝）……
+          // 正文回合尝试提前写记忆（第一步会被拒绝）……
           return sse([
             ...maintenanceLines(
               entry: memoryEntry,
@@ -1003,6 +1019,7 @@ void main() {
         final idx = captured.length;
         if (idx == 1) {
           return sse([
+            ...readLines('r1w', 'narrchat_readWorldState'),
             ...readLines('r1', 'narrchat_readHistory'),
             completed('resp_r'),
             '',
@@ -1072,6 +1089,7 @@ void main() {
           final idx = captured.length;
           if (idx == 1) {
             return sse([
+              ...readLines('r1w', 'narrchat_readWorldState'),
               ...readLines('r1', 'narrchat_readHistory'),
               completed('resp_r'),
               '',
@@ -1179,6 +1197,7 @@ void main() {
         final idx = captured.length;
         if (idx == 1) {
           return sse([
+            ...readLines('r1w', 'narrchat_readWorldState'),
             ...readLines('r1', 'narrchat_readHistory'),
             completed('resp_r'),
             '',

@@ -84,7 +84,11 @@ class PromptSection {
 - `toolNames`：本轮**实际注册**的工具名（`['narrchat_readHistory', …]`），只用来生成
   `accordEnding` 的简要工具指南；空列表 = 本轮没有工具 = 指南整块删。名字不认识就忽略，
   不做映射、不报错（工具清单的真源永远是 `tools()`）；
-- `AgentStageRequest` / `AgentToolsRequest`：与 v2 相同，无变化。
+- `AgentStageRequest`：`workingCopy`（维护判定）/ `memoryMergePlan` / `first`
+  （主回合 / 修复回合）/ `problems`（待修清单）/ `fullCharacterStateRewrite`
+  （正文角色状态形态）/ `missingSections`（调研补读缺的栏目；正文回合据此追加提醒）；
+- `AgentToolsRequest`：档位 / 工作副本 / 联网引用与注入替身（详见
+  `prompt_interface.dart`）。
 
 ### 唯一绑定
 
@@ -129,8 +133,9 @@ const PromptInterface promptInterface = PromptV3();
 - **准确的书面语**：术语统一、句式完整、仅在必要区域使用语气词与撒娇口吻；英文只留工具名、状态块标签与
   `[State-maintenance turn]`；
 - 不举例：只用 `{}` 占位符表达形状；
-- 不约束思考链格式，但保留功能性要求（调研回合读一次记忆、调研结束**立刻**写正文、记忆只在
-  维护回合做、按步执行）。
+- 不约束思考链格式，但保留功能性要求（调研回合在同一次响应中一并读世界 + 记忆
+  各一次；不支持多工具调用的模型由执行器补读兜底、调研结束**立刻**写正文、
+  世界 / 记忆只在维护回合做、按步执行）。
 
 ## 四、模块与来源
 

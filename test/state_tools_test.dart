@@ -95,6 +95,15 @@ void main() {
     expect(tools['narrchat_readWorldState']!.description, contains('<worldState>'));
     expect(tools['narrchat_readWorldState']!.description, contains('唯一正确的锚点来源'));
     expect(tools['narrchat_readHistory']!.description, contains('<memorySummary>'));
+    // 读取器 / 编辑器都明确要求同一次响应中一并调用（能力不足的模型由执行器兜底）。
+    for (final name in [
+      'narrchat_readWorldState',
+      'narrchat_readHistory',
+      'narrchat_editWorldState',
+      'narrchat_editHistory',
+    ]) {
+      expect(tools[name]!.description, contains('同一次响应'), reason: name);
+    }
   });
 
   test('buildStateTools：Lv.1 注册世界 + 历史两读两写（读取器在前）', () {

@@ -22,6 +22,12 @@ const int kAgentMaxStateFrames = 4;
 /// 联网一次典型消耗 3 个回合（读取 + 搜索 + 打开页），再留空间给搜索上的重试。
 const int kAgentMaxPrepFrames = 6;
 
+/// 调研阶段最多追加几次**补读指令**（防止模型反复只读一栏时空烧回合）。
+///
+/// 补读帧与普通调研帧共用 [kAgentMaxPrepFrames] 总上限；这个子上限只限制
+/// 「应用主动催补读」的次数，超过后模型仍可自己补读，正文指令也会再提醒一次。
+const int kAgentMaxPrepareRepairs = 2;
+
 /// 第一步·正文的最大回合数（联网搜索会消耗多回合：开场白 → 搜索 → 打开页 → 正文）。
 const int kAgentMaxStoryFrames = 8;
 
@@ -47,13 +53,17 @@ typedef AgentFrameCall = Future<AiCallResult> Function(
 /// - 第二步：状态维护（[state]，正文完成后单独发新请求，同时维护世界状态与
 ///   记忆总结）。
 enum AgentStage {
-  /// **第一步·调研**：世界状态 / 历史各读取一次（同一回合两个读取器）+
+  /// **第一步·调研**：世界状态 / 历史在**同一次响应**中一并读取（各一次）+
   /// 按需联网搜索 / 打开页（可多步）。**不写状态、不写正文**；
   /// 本阶段文本一律不采纳。
   ///
-  /// 退出条件：本回合没有工具调用（调研结束）；或本回合工具**只有读取器**
-  /// （读完两栏、没有联网意图 → 立刻进入正文；或本回合工具全是编辑器
-  /// （模型跳步抢写状态，编辑会被拒绝，正文照样继续））。
+  /// 退出条件：本回合没有工具调用（调研结束）；或本回合工具**只有读取器且
+  /// 两栏已齐全**（没有联网意图 → 立刻进入正文）；或本回合工具全是编辑器
+  /// （模型跳步抢写状态，编辑会被拒绝，正文照样继续）。
+  ///
+  /// **补读围栏**：本回合只有读取器但两栏未齐时，不提前进入正文——下一回合
+  /// 追加 `stagePrepareRepairText` 点名的补读指令，直到两栏齐全、模型停手
+  /// 或补读催促达到上限（正文回合还会再提醒一次）。
   prepare,
 
   /// **第一步·正文**：产出本轮正文（唯一的正文采纳与上屏阶段）。
@@ -220,9 +230,10 @@ class AgentRoundResult {
 /// 当前唯一的 Agent 档位（Lv.1）为**两步流程**，差异全部来自 [profile]
 /// （不在本类里散落档位判断）。世界状态 / 记忆总结走工具，角色状态随正文携带：
 /// 1. **第一步·调研**（[AgentStage.prepare]）：`narrchat_readWorldState` +
-///    `narrchat_readHistory` 在**同一回合**各读一次（+ 按需联网搜索 / 打开页，
-///    可多步）；**不写状态、不写正文**，本步文本一律不采纳。两栏读完那一回合
-///    即结束（无联网意图时不必再等模型收手）。
+///    `narrchat_readHistory` 在**同一次响应**中一并读取，各一次（+ 按需联网
+///    搜索 / 打开页，可多步）；**不写状态、不写正文**，本步文本一律不采纳。
+///    只读了部分栏目时执行器追加补读指令，不提前进入正文；模型停手 /
+///    编辑抢写 / 催满补读上限时才结束（正文回合仍缺栏时再提醒一次）。
 /// 2. **第一步·正文**（[AgentStage.story]）：调研结束后**立刻**写 4 区块正文
 ///    （剧情 / 行动 / 时间 / 角色状态）；状态编辑在第一步一律被拒绝，状态维护
 ///    留到第二步。
@@ -699,31 +710,48 @@ class AgentRoundRunner {
   // 调研阶段（读世界 + 读记忆 + 按需联网）
   // ---------------------------------------------------------------------------
 
-  /// 调研步：模型读世界状态与记忆（各一次，同一回合并批发出）、按需联网搜索 /
-  /// 打开页（可多步）。
+  /// 调研步：模型在**同一次响应**中一并读取世界状态与记忆、
+  /// 按需联网搜索 / 打开页（可多步）。
   ///
   /// **不产出状态、不产出正文**：本步只负责把「事实依据」（两栏锚点 +
   /// 现实资料）备齐，模型在该步写什么都一律丢弃——文本通道在此
   /// **不上屏、不采纳**（[_FrameGate] 只对正文回合放行，[_absorbFrame] 也只对
   /// 正文回合做分类）。调研结束后由 `run` 立刻进入正文步。
   ///
-  /// 首回合先追加 `promptInterface.stagePrepare`（与系统契约同一真源），
-  /// 把「本步只做调研」说在最近处。
+  /// **补读围栏**：本回合只有读取器、但 [_missingReadSections] 非空时，不结束
+  /// 调研——下一回合先追加一条补读指令（点名缺的栏目与读取器），再让模型补齐；
+  /// 补读帧与普通调研帧共用 [maxPrepFrames] 上限。
   ///
-  /// 退出条件（三者任一）：
-  /// 1. 本回合**没有工具调用**（调研结束）；
-  /// 2. 本回合工具**只有读取器**（世界状态 / 历史）——两栏读完且没有联网意图，
-  ///    立刻进入正文；若模型读完才发现要联网，它可以在正文回合调搜索工具
-  ///    （工具集是超集，执行器照常执行，随后正文继续）；
+  /// 退出条件：
+  /// 1. 本回合**没有工具调用**（模型主动结束调研；缺栏时正文回合再提醒一次）；
+  /// 2. 本回合工具**只有读取器且两栏已齐全**（没有联网意图 → 立刻进入正文）；
+  ///    若只读了部分栏目，先走补读围栏，不从这里退出；
   /// 3. 本回合工具**全是编辑器**（模型跳步抢写状态）——编辑器在第一步一律被
-  ///    拒绝，本回合文本同样丢弃，随后照常进入正文。
+  ///    拒绝，本回合文本同样丢弃，随后照常进入正文；
+  /// 4. 其余情况（联网 / 读写混合）继续下一回合，直到模型停手或回合用尽。
   Future<void> _runPrepareStage(
     bool stream,
     void Function(String requestBody)? onRequestBody,
     bool Function()? isCancelled,
   ) async {
+    // 防御：0 回合预算时不要留下一条永远发不出去的调研指令（正常配置不会为 0）。
+    if (maxPrepFrames <= 0) return;
     _appendStageDirective(AgentStage.prepare);
+    var pendingRepair = const <AgentStateSection>[];
+    var repairs = 0;
     for (var i = 0; i < maxPrepFrames; i++) {
+      // 补读指令放在下一回合的开头：既不浪费最后一帧（用尽时不会留下一条
+      // 永远发不出去的指令），又能紧贴模型刚读到的结果。
+      if (pendingRepair.isNotEmpty) {
+        if (repairs < kAgentMaxPrepareRepairs) {
+          _appendStageDirective(
+            AgentStage.prepare,
+            missingSections: pendingRepair,
+          );
+          repairs++;
+        }
+        pendingRepair = const [];
+      }
       final gate = _FrameGate(stage: AgentStage.prepare, sink: _sink);
       final result = await _callFrame(
         stage: AgentStage.prepare,
@@ -734,11 +762,31 @@ class AgentRoundRunner {
       );
       _absorbFrame(result, AgentStage.prepare);
       await _executeTools(result, isCancelled, AgentStage.prepare);
+      final missing = _missingReadSections;
+      if (missing.isEmpty) {
+        if (result.toolCalls.isEmpty) return;
+        if (result.toolCalls.every(_isEditToolCall)) return;
+        if (result.toolCalls.every(_isReadToolCall)) return;
+        continue;
+      }
+      // 缺栏但模型空手 / 只抢写编辑器：不再强留（由正文提醒 + 维护步补读兜底）。
       if (result.toolCalls.isEmpty) return;
       if (result.toolCalls.every(_isEditToolCall)) return;
-      if (result.toolCalls.every(_isReadToolCall)) return;
+      // 补读指令已催满上限，模型仍只在重复读已提供的栏目：不再空烧调研帧；
+      // 若这一帧还带了联网（不是纯读取帧），则照常放行，让它把资料查完。
+      if (repairs >= kAgentMaxPrepareRepairs &&
+          result.toolCalls.every(_isReadToolCall)) {
+        return;
+      }
+      if (repairs < kAgentMaxPrepareRepairs) pendingRepair = missing;
     }
   }
+
+  /// 本档位要求读取、但本轮尚未提供全文的栏目（调研补读围栏的判定依据）。
+  List<AgentStateSection> get _missingReadSections => [
+        for (final section in profile.toolSections)
+          if (!_sectionsProvided.contains(section)) section,
+      ];
 
   // ---------------------------------------------------------------------------
   // 正文阶段
@@ -757,7 +805,11 @@ class AgentRoundRunner {
     _modelProblems.clear();
     // 把「调研已结束、现在只写四个区块、状态维护留到下一步」说在最近处
     // （文案真源 = `promptInterface.stageStory`，与系统契约口径一致）。
-    _appendStageDirective(AgentStage.story);
+    // 调研阶段没能补齐的栏目在正文指令尾部再点名一次，模型仍可先补读再写。
+    _appendStageDirective(
+      AgentStage.story,
+      missingSections: _missingReadSections,
+    );
     for (var i = 0; i < maxStoryFrames; i++) {
       final gate = _FrameGate(stage: AgentStage.story, sink: _sink);
       final result = await _callFrame(
@@ -995,12 +1047,15 @@ class AgentRoundRunner {
     AgentStage stage, {
     bool first = true,
     List<String> problems = const [],
+    List<AgentStateSection> missingSections = const [],
   }) {
     switch (stage) {
       case AgentStage.prepare:
         _items.add({
           'role': 'user',
-          'content': _prompt.stagePrepare(const AgentStageRequest()),
+          'content': _prompt.stagePrepare(
+            AgentStageRequest(missingSections: missingSections),
+          ),
         });
       case AgentStage.story:
         // 把「现在只写四个区块」与角色状态形态说在最近处
@@ -1010,6 +1065,7 @@ class AgentRoundRunner {
           'content': _prompt.stageStory(
             AgentStageRequest(
               fullCharacterStateRewrite: fullCharacterStateRewrite,
+              missingSections: missingSections,
             ),
           ),
         });
@@ -1035,8 +1091,8 @@ class AgentRoundRunner {
       RequestFrameOutline(
         label: '调研回合',
         note:
-            '第一步·调研：读世界状态与记忆总结（同一回合两个读取器）、'
-            '按需联网搜索 / 打开页'
+            '第一步·调研：在同一次响应中一并读世界状态与记忆总结各一次'
+            '（两栏未齐时执行器追加补读指令）、按需联网搜索 / 打开页'
             '（遇工具调用会继续续回合，直到调研结束；随后立刻生成正文）。',
         body: _frameBody(AgentStage.prepare),
       ),
@@ -1284,7 +1340,7 @@ class AgentRoundRunner {
               isStateTool: isStateTool,
             )
           : refusedRead
-          ? _refusedReadOutcome(tc, summary, subject)
+          ? _refusedReadOutcome(tc, summary, subject, stage: stage)
           : refusedEarlyEdit
           ? _refusedEarlyEditOutcome(tc, summary, subject)
           : refusedMaintenanceSearch
@@ -1368,23 +1424,30 @@ class AgentRoundRunner {
   AgentToolOutcome _refusedReadOutcome(
     AiToolCall tc,
     String summary,
-    String subject,
-  ) {
+    String subject, {
+    required AgentStage stage,
+  }) {
     final section = _readSectionByTool[tc.name]!;
     final editTool = agentEditToolName(section);
+    final modelOutput = stage == AgentStage.prepare
+        ? '该栏目的全文**已在对话中**（你本轮早先自己读取的结果），'
+            '本次不再重复读取：不要重复读取已提供的栏目；若还有栏目未读取，'
+            '请补读缺少的栏目，两栏齐全后应用会立刻进入正文。'
+        : '该栏目的全文**已在对话中**（你本轮早先自己读取的结果；'
+            '写正文不会改变状态，只有编辑会），本次不再重复读取：'
+            '请直接从上面已有的 `<${section.tag}>` 块**逐字复制** `before` 锚点，'
+            '并在本回合直接按清单调用对应编辑器（本栏用 $editTool；两栏都要改时'
+            '在**同一次响应**中一并发出）。';
     return AgentToolOutcome(
       name: tc.name,
       callId: tc.id,
       argsSummary: summary,
       subject: subject,
       applied: false,
-      message: '本轮已提供该栏目全文，维护步不再重复读取',
-      modelOutput:
-          '该栏目的全文**已在对话中**（你本轮早先自己读取的结果；'
-          '写正文不会改变状态，只有编辑会），本次不再重复读取：'
-          '请直接从上面已有的 `<${section.tag}>` 块**逐字复制** `before` 锚点，'
-          '并在本回合直接按清单调用对应编辑器（本栏用 $editTool；两栏都要改时'
-          '在**同一次响应**里一起发出）。',
+      message: stage == AgentStage.prepare
+          ? '本轮已提供该栏目全文，不再重复读取'
+          : '本轮已提供该栏目全文，维护步不再重复读取',
+      modelOutput: modelOutput,
       // 非状态缺口：不写入缺项清单（它属于流程违规，不是待修栏目）。
       isStateTool: false,
     );
@@ -1427,8 +1490,8 @@ class AgentRoundRunner {
       message: '状态维护只维护世界状态与记忆总结，维护步不联网',
       modelOutput:
           '这是第二步「状态维护」：只能维护世界状态与记忆总结，不能联网搜索或'
-          '打开页面。请在同一次响应里用 narrchat_editWorldState 更新世界状态、'
-          '用 narrchat_editHistory 追加本轮记忆条目。',
+          '打开页面。请在同一次响应中一并调用 narrchat_editWorldState 更新世界'
+          '状态、用 narrchat_editHistory 追加本轮记忆条目。',
       isStateTool: false,
     );
   }

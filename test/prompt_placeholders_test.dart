@@ -70,8 +70,16 @@ void main() {
       ...PromptV3Context.memoryMergeChatNote(mergePlan),
       PromptV3Context.stylePriorityUser,
       PromptV3Context.stagePrepareText,
+      PromptV3Context.stagePrepareRepairText(
+        const [AgentStateSection.memorySummary],
+      ),
       PromptV3Context.stageStoryText,
       PromptV3Context.stageStoryTextFull,
+      const PromptV3Context().stageStory(
+        const AgentStageRequest(
+          missingSections: [AgentStateSection.worldState],
+        ),
+      ),
       PromptV3Context.stateHeadMain,
       PromptV3Context.stateHeadFix,
       PromptV3Context.stateHeadEntryExists,

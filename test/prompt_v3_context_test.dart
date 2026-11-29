@@ -151,13 +151,14 @@ void main() {
       final user = promptInterface.user(newRoundRequestOf(PromptMode.agentLv1));
       final contract = user.substring(user.indexOf('# 本轮输出契约：'));
       expect(contract, contains('按两步执行'));
-      expect(contract, contains('同一回合里一次性调用'));
+      expect(contract, contains('同一次响应'));
+      expect(contract, contains('一并调用'));
       expect(contract, contains('仅输出 4 个二级标题'));
       expect(contract, contains('第一步禁止输出 `## 世界状态`'));
       expect(contract, contains('`## 记忆总结`'));
       expect(contract, contains('禁止调用任一状态编辑器'));
       expect(contract, contains('第二步由应用单独发起'));
-      expect(contract, contains('一次性发出两个编辑调用'));
+      expect(contract, contains('一并发出两个编辑调用'));
       expect(contract, isNot(contains('直接给出 6 个二级标题区块')));
     });
 
@@ -294,16 +295,34 @@ void main() {
   });
 
   group('Agent 回合指令', () {
-    test('调研回合：同一回合读世界 + 读记忆一次 + 文本通道零输出', () {
+    test('调研回合：读世界 + 读记忆各一次 + 文本通道零输出', () {
       final prepare = promptInterface.stagePrepare(const AgentStageRequest());
       expect(prepare, startsWith('【调研回合】'));
-      expect(prepare, contains('同一回合里一次性调用'));
+      expect(prepare, contains('同一次响应'));
+      expect(prepare, contains('一并调用'));
+      expect(prepare, contains('两栏必须在同一批工具调用中发出'));
       expect(prepare, contains('`narrchat_readWorldState`'));
       expect(prepare, contains('`narrchat_readHistory`'));
       expect(prepare, contains('**各一次**'));
       expect(prepare, contains('不得在文本通道输出任何内容'));
       expect(prepare, contains('应用将立即发起正文回合'));
       expect(prepare, isNot(contains('记忆回合')));
+      expect(prepare, isNot(contains('分回合补读')));
+    });
+
+    test('调研缺栏：补读指令点名缺的栏目与读取器，不催同回合', () {
+      final repair = promptInterface.stagePrepare(
+        const AgentStageRequest(
+          missingSections: [AgentStateSection.memorySummary],
+        ),
+      );
+      expect(repair, startsWith('【补读】'));
+      expect(repair, contains('未能在同一次响应中完成两栏读取'));
+      expect(repair, contains('记忆总结'));
+      expect(repair, contains('narrchat_readHistory'));
+      expect(repair, contains('<memorySummary>'));
+      expect(repair, contains('若缺多个，须在同一次响应中一并发出'));
+      expect(repair, isNot(contains('narrchat_readWorldState')));
     });
 
     test('正文回合：4 区块、世界 / 记忆留到第二步', () {
@@ -314,6 +333,22 @@ void main() {
       expect(story, contains('`## 记忆总结`'));
       expect(story, contains('禁止调用任一状态编辑器'));
       expect(story, contains('禁止复述历史、工具结果与本指令'));
+    });
+
+    test('正文回合仍缺栏：尾部追加补读提醒，不改变 4 区块要求', () {
+      final story = promptInterface.stageStory(
+        const AgentStageRequest(
+          missingSections: [AgentStateSection.worldState],
+        ),
+      );
+      expect(story, startsWith('【正文回合】'));
+      expect(story, contains('调研阶段结束，但仍有栏目未读取'));
+      expect(story, contains('仅输出 4 个二级标题'));
+      expect(story, contains('【补读提醒】'));
+      expect(story, contains('世界状态'));
+      expect(story, contains('narrchat_readWorldState'));
+      expect(story, contains('<worldState>'));
+      expect(story, contains('若缺多个，须在同一次响应中一并发出'));
     });
 
     test('正文回合角色状态提醒随「每轮全量重写」切换', () {
@@ -332,7 +367,7 @@ void main() {
       final state = promptInterface.stageState(const AgentStageRequest());
       expect(state, startsWith('[State-maintenance turn]'));
       expect(state, contains('维护**世界状态与记忆总结**'));
-      expect(state, contains('一次性发出两个编辑调用'));
+      expect(state, contains('一并发出两个编辑调用'));
       expect(state, contains('`narrchat_editWorldState`'));
       expect(state, contains('用 `narrchat_editHistory` 的 `op=append`'));
       expect(state, contains('追加**恰好一条**本轮记忆条目'));

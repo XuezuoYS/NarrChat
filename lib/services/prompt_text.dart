@@ -113,6 +113,7 @@ class AgentStageRequest {
     this.first = true,
     this.problems = const [],
     this.fullCharacterStateRewrite = false,
+    this.missingSections = const [],
   });
 
   /// 本轮状态工作副本（维护步判定「本轮条目 / 合并是否落地」必需）。
@@ -131,6 +132,12 @@ class AgentStageRequest {
   ///
   /// 只影响正文回合指令里那句角色状态要求；调研 / 维护回合忽略。
   final bool fullCharacterStateRewrite;
+
+  /// 调研尚未读到的栏目（空 = 首次调研 / 两栏已齐全）。
+  ///
+  /// 非空时 [StageDirectiveSource.stagePrepare] 返回补读指令；正文回合则用它
+  /// 追加一句补读提醒（调研阶段没能补齐时的最后一道护栏）。
+  final List<AgentStateSection> missingSections;
 }
 
 /// **system**（instructions）文本源。
@@ -179,10 +186,12 @@ abstract interface class UserPromptSource {
 /// 返回该回合 `role: user` 消息的正文（调用方包成消息条目）。各阶段回合指令是
 /// 「同一轮内追加的指令」，不属于 system / 用户输入本身。
 abstract interface class StageDirectiveSource {
-  /// 调研回合：世界与记忆各读一次 + 按需联网；不写状态 / 正文，文本零输出。
+  /// 调研回合：世界与记忆在**同一次响应**中一并读取（各一次）+ 按需联网；
+  /// 不写状态 / 正文，文本零输出。缺栏时返回补读指令（执行器兜底）。
   String stagePrepare(AgentStageRequest request);
 
   /// 正文回合：调研结束后直接写 4 区块正文；状态维护留到维护步。
+  /// 调研仍缺栏时在尾部追加补读提醒。
   String stageStory(AgentStageRequest request);
 
   /// 维护 / 修复回合：维护世界状态与记忆总结（同一次响应两个编辑调用）。

@@ -37,17 +37,11 @@ export 'state_tool_names.dart';
 /// 工具 `description` 一律**简明中文**（v3 口径：撤销中英双语，英文只保留工具名
 /// `narrchat_*` 与状态块标签 `<worldState>` / `<memorySummary>`）。
 
-/// 栏目 → 读取工具名（单一真源：[state_tool_names.dart] 的常量）。
-String agentReadToolName(AgentStateSection section) => switch (section) {
-      AgentStateSection.worldState => kReadWorldStateToolName,
-      AgentStateSection.memorySummary => kReadHistoryToolName,
-    };
+/// 栏目 → 读取工具名（映射真源：[AgentStateSection.readToolName]）。
+String agentReadToolName(AgentStateSection section) => section.readToolName;
 
-/// 栏目 → 编辑工具名（单一真源：[state_tool_names.dart] 的常量）。
-String agentEditToolName(AgentStateSection section) => switch (section) {
-      AgentStateSection.worldState => kEditWorldStateToolName,
-      AgentStateSection.memorySummary => kEditHistoryToolName,
-    };
+/// 栏目 → 编辑工具名（映射真源：[AgentStateSection.editToolName]）。
+String agentEditToolName(AgentStateSection section) => section.editToolName;
 
 /// 按 [sections] 组装状态工具集：**全部读取器在前、编辑器在后**（同一档位的
 /// 顺序恒定，各阶段共用同一份 schema，服务商上下文缓存前缀不受影响）。
@@ -125,6 +119,7 @@ class NarrchatReadWorldStateTool extends _SectionReadTool {
   String get description =>
       '只读回当前 `<worldState>` 块（截至此刻的世界 / 场景状态）。'
       '它是 $kEditWorldStateToolName 唯一正确的锚点来源，`before` 必须从这里逐字复制。'
+      '调研阶段须与其余栏目的读取器在**同一次响应**中一并调用；'
       '不要把这个块写进回复——它是给你读的材料，不是你要输出的格式。';
 }
 
@@ -138,7 +133,8 @@ class NarrchatReadHistoryTool extends _SectionReadTool {
       '只读回当前 `<memorySummary>` 块（历史 / 记忆总结：每轮一条 '
       '`$kMemoryEntryFormat`）。每轮**只在动笔前读一次**——以往轮次是本轮大纲与'
       '新记忆条目的依据；它是 $kEditHistoryToolName 唯一正确的锚点来源，'
-      '`before` 必须从这里逐字复制。同一轮里重复读取会被拒绝，'
+      '`before` 必须从这里逐字复制。调研阶段须与其余栏目的读取器在'
+      '**同一次响应**中一并调用；同一轮里重复读取会被拒绝，'
       '复用对话中已有的块；不要把这个块写进回复。\n$kMemoryEntryFormatPrecedence';
 }
 
@@ -262,7 +258,8 @@ class NarrchatEditWorldStateTool extends _SectionEditTool {
       '${stateEditRuleText(readToolName: kReadWorldStateToolName)}'
       '正文里新发生的情节要点、地点 / 局势 / 环境的变化就是真实编辑，'
       '不要用 `noChange` 回避；空栏目首次写入可逐行 `append`，'
-      '或用 `reset` 一次写全。';
+      '或用 `reset` 一次写全。维护阶段须与 `$kEditHistoryToolName` '
+      '在同一次响应中一并调用。';
 }
 
 /// `narrchat_editHistory`：历史（记忆总结）栏目的锚定式行编辑。
@@ -282,5 +279,7 @@ class NarrchatEditHistoryTool extends _SectionEditTool {
       '本栏**不接受** `op=noChange`；`op=set` / `delete` 用于修正既有条目，'
       '以及在本轮指令要求合并时把区间改成一条合并条目 `$kMemoryMergedEntryFormat`'
       '（一条 `op=set`，`before` = 那几行条目原文用 \\n 连接）——'
-      '仅在本轮指令要求合并时才做。\n$kMemoryEntryFormatPrecedence';
+      '仅在本轮指令要求合并时才做。'
+      '维护阶段须与 `$kEditWorldStateToolName` 在同一次响应中一并调用。'
+      '\n$kMemoryEntryFormatPrecedence';
 }

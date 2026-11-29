@@ -13,6 +13,7 @@
 library;
 
 import '../utils/memory_entry_format.dart';
+import 'agent/state/agent_state_working_copy.dart';
 import 'agent/state/state_tool_names.dart';
 import 'memory_merge_planner.dart';
 import 'prompt_text.dart';
@@ -129,15 +130,16 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
     bool fullCharacterStateRewrite = false,
   }) {
     if (mode != PromptMode.chat) {
-      return '现在开始，按两步执行：第一步在**同一回合里一次性调用** '
+      return '现在开始，按两步执行：第一步在**同一次响应**中一并调用 '
           '`$kReadWorldStateToolName` 与 `$kReadHistoryToolName` 各一次'
-          '（如需现实资料则同批联网）。调研结束后立即在思考通道确定大纲并撰写正文，'
+          '（两栏必须在同一批工具调用中发出；如需现实资料则同批联网）。'
+          '调研结束后立即在思考通道确定大纲并撰写正文，'
           '仅输出 4 个二级标题：'
           '${PromptV3Sections.sectionChain(PromptV3Sections.agentBodySectionOrder)}；'
           '`## 当前时间` 填写本轮结束时的剧情内时间，格式沿用历史。'
           '第一步禁止输出 `## ${PromptV3Sections.worldStateSection}` 与 '
           '`## ${PromptV3Sections.memorySection}`，禁止调用任一状态编辑器。'
-          '第二步由应用单独发起：**在同一响应里一次性发出两个编辑调用**，'
+          '第二步由应用单独发起：**在同一次响应中一并发出两个编辑调用**，'
           '用 `$kEditWorldStateToolName` 更新世界状态、用 '
           '`$kEditHistoryToolName` 追加本轮记忆条目，'
           '不得修改正文、角色状态或时间。'
@@ -181,13 +183,32 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
 
   /// 调研回合：两栏各读一次 + 按需联网；不写状态 / 正文，文本通道零输出。
   static const String stagePrepareText =
-      '【调研回合】本回合仅执行调研：在**同一回合里一次性调用** '
+      '【调研回合】本回合仅执行调研：必须在**同一次响应**中一并调用 '
       '`$kReadWorldStateToolName` 与 `$kReadHistoryToolName` **各一次**'
-      '（以往轮次的世界状态与记忆仅有这两个来源）；如需现实资料，须在本回合联网'
-      '检索或打开页面读取正文（可多步，搜索与打开页面可同批发出）。'
+      '（两栏必须在同一批工具调用中发出；以往轮次的世界状态与记忆仅有这两个'
+      '来源）。如需现实资料，须在本回合联网检索或打开页面读取正文'
+      '（可多步，搜索与打开页面可同批发出）。'
       '**不得在文本通道输出任何内容**：进度汇报、「准备完成」等一律不得输出，'
       '本回合的文本不会被采纳。两栏读取完成且调研充分后停止调用工具；'
       '应用将立即发起正文回合，由你直接撰写正文（状态维护留至第二步）。';
+
+  /// 调研缺栏时的补读指令（与 [stagePrepareText] 共用同一个回合位）。
+  ///
+  /// 执行器在「本回合只调了读取器、但两栏没有全部读到」时追加，下一回合
+  /// 只补缺失的读取器；已经读过的栏目不再重复发卷。
+  static String stagePrepareRepairText(Iterable<AgentStateSection> missing) {
+    return '【补读】上一步未能在同一次响应中完成两栏读取：'
+        '还缺 ${_sectionReadList(missing)}。'
+        '请在本回合调用缺少的读取器补齐（若缺多个，须在同一次响应中一并发出）；'
+        '已经读过的栏目不要重复读取，不要输出正文、不要编辑状态。'
+        '补齐后停止调用工具，应用会在两栏齐全后立即发起正文回合。';
+  }
+
+  /// 缺读栏目的展示串：`记忆总结（`narrchat_readHistory`，<memorySummary>）`。
+  static String _sectionReadList(Iterable<AgentStateSection> missing) => [
+        for (final section in missing)
+          '${section.label}（`${section.readToolName}`，<${section.tag}>）',
+      ].join('、');
 
   /// 正文回合（唯一上屏步）：调研结束后立刻写 4 区块正文。
   ///
@@ -197,13 +218,17 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
   /// 正文回合（全量模式：「每轮全量重写角色状态栏」开启）。
   static String get stageStoryTextFull => _stageStoryText(full: true);
 
-  static String _stageStoryText({required bool full}) {
+  static String _stageStoryText({required bool full, bool missing = false}) {
     final characterLine = full
         ? '`## 角色状态` 全量重写：重要角色须保留，'
               '不重要的配角 / 路人角色可以省略；'
         : '`## 角色状态` 只写本轮出场（或需要删除）的角色，未出场角色无需写出；';
-    return '【正文回合】调研已结束，现按调研结果、本轮输入与本书设定 / 文笔参考'
-        '撰写正文：先在思考通道确定大纲，仅输出 4 个二级标题'
+    final lead = missing
+        ? '【正文回合】调研阶段结束，但仍有栏目未读取；请先补齐读取，'
+              '再按调研结果、本轮输入与本书设定 / 文笔参考撰写正文：'
+        : '【正文回合】调研已结束，现按调研结果、本轮输入与本书设定 / 文笔参考'
+              '撰写正文：';
+    return '$lead先在思考通道确定大纲，仅输出 4 个二级标题'
         '（${PromptV3Sections.sectionChain(PromptV3Sections.agentBodySectionOrder)}）；'
         '$characterLine'
         '`## 当前时间` 填写本轮**结束**时的剧情内时间，格式沿用历史。'
@@ -215,7 +240,7 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
   /// 维护回合指令头（主回合 = 首回合；修复回合只按清单补缺口）。
   static const String stateHeadMain =
       '[State-maintenance turn] 正文已完成，现进入第二步：维护**世界状态与记忆总结**。'
-      '**在同一回合里一次性发出两个编辑调用**：'
+      '**在同一次响应中一并发出两个编辑调用**：'
       '① 用 `$kEditWorldStateToolName` 按正文情节更新世界状态里**实际变化**的行'
       '（确无变化才用 `op=noChange` + 非空 `reason`）；'
       '② 用 `$kEditHistoryToolName` 的 `op=append` 追加**恰好一条**本轮记忆条目'
@@ -249,11 +274,22 @@ class PromptV3Context implements UserPromptSource, StageDirectiveSource {
   }
 
   @override
-  String stagePrepare(AgentStageRequest request) => stagePrepareText;
+  String stagePrepare(AgentStageRequest request) => request.missingSections.isEmpty
+      ? stagePrepareText
+      : stagePrepareRepairText(request.missingSections);
 
   @override
-  String stageStory(AgentStageRequest request) =>
-      request.fullCharacterStateRewrite ? stageStoryTextFull : stageStoryText;
+  String stageStory(AgentStageRequest request) {
+    final story = _stageStoryText(
+      full: request.fullCharacterStateRewrite,
+      missing: request.missingSections.isNotEmpty,
+    );
+    if (request.missingSections.isEmpty) return story;
+    return '$story\n【补读提醒】调研仍缺 '
+        '${_sectionReadList(request.missingSections)}。'
+        '请先调用缺少的读取器补齐（若缺多个，须在同一次响应中一并发出），'
+        '再撰写正文；读取结果会进入上下文，不得凭猜测撰写。';
+  }
 
   @override
   String stageState(AgentStageRequest request) => _stateDirective(request);  /// 维护 / 修复回合的正文（接口方法体放在这里，便于两个 `stage*` 并排读）。

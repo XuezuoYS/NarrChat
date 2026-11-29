@@ -4,8 +4,9 @@
 /// `lib/services/agent/agent_mode_profile.dart`（[AgentModeProfile]）：
 /// - [off]：关闭——完全走传统 Chat 流程；
 /// - [lv1]：两步流程（第一步调研 → 正文；第二步维护世界状态与记忆总结）——
-///   第一步先在同一回合各读一次 `narrchat_readWorldState` / `narrchat_readHistory`、
-///   需要时联网，调研结束后直接写 4 个正文区块；第二步在正文完成后作为单独的
+///   第一步在**同一次响应**中一并读 `narrchat_readWorldState` /
+///   `narrchat_readHistory` 各一次、需要时联网，调研结束后直接写 4 个正文区块；
+///   第二步在正文完成后作为单独的
 ///   新请求，同时更新世界状态并补记忆总结；所有步结束后统一入库。
 ///   工具集为世界 + 历史两读两写 + 联网，世界状态与记忆由 Agent 托管。
 ///

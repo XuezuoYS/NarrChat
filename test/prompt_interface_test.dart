@@ -184,8 +184,8 @@ void main() {
       expect(agent, contains('narrchat_readWorldState'));
       expect(agent, contains('narrchat_readHistory'));
       // 批处理建议属于 Agent 专属契约（「无论级别」），Chat 不出现。
-      expect(chat, isNot(contains('同一回合可发多个工具调用')));
-      expect(agent, contains('同一回合可发多个工具调用'));
+      expect(chat, isNot(contains('同一次响应中可包含多个工具调用')));
+      expect(agent, contains('同一次响应中可包含多个工具调用'));
 
       // 工具指南只按本轮注册的工具现生成：Chat 只有联网两条。
       expect(chat, isNot(contains('- `narrchat_readHistory`：')));
@@ -445,9 +445,9 @@ void main() {
       expect(system, contains(kEditWorldStateToolName));
       expect(system, contains(kEditHistoryToolName));
       // 「无论级别」的批处理建议：Agent 契约块与两个回合指令各说一次。
-      expect(system, contains('同一回合可发多个工具调用'));
-      expect(prepare, contains('同一回合里一次性调用'));
-      expect(state, contains('一次性发出两个编辑调用'));
+      expect(system, contains('同一次响应中可包含多个工具调用'));
+      expect(prepare, contains('两栏必须在同一批工具调用中发出'));
+      expect(state, contains('一并发出两个编辑调用'));
       expect(story, contains('4 个二级标题'));
       expect(state, contains(kEditWorldStateToolName));
       expect(state, contains(kEditHistoryToolName));

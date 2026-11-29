@@ -295,7 +295,7 @@ void main() {
       '${maintenanceInput['content']}',
       contains('维护**世界状态与记忆总结**'),
     );
-    expect('${maintenanceInput['content']}', contains('一次性发出两个编辑调用'));
+    expect('${maintenanceInput['content']}', contains('一并发出两个编辑调用'));
     expect('${maintenanceInput['content']}', isNot(contains('【记忆回合】')));
   });
 
@@ -458,6 +458,175 @@ void main() {
     expect(result.maintenanceCompleted, isTrue);
   });
 
+  test('调研只读一栏：追加补读指令，补齐两栏后才进入正文', () async {
+    final copy = workingCopy();
+    final h = harness(
+      copy: copy,
+      script: [
+        AiCallResult(
+          content: '',
+          toolCalls: [readCall('p_world', AgentStateSection.worldState)],
+          promptTokens: 1,
+          completionTokens: 1,
+          responseId: 'resp_world',
+        ),
+        AiCallResult(
+          content: '',
+          toolCalls: [readCall('p_memory', AgentStateSection.memorySummary)],
+          promptTokens: 1,
+          completionTokens: 1,
+          responseId: 'resp_memory',
+        ),
+        storyTurn(),
+        maintenanceFrame('m1'),
+      ],
+    );
+
+    final result = await run(h.runner);
+
+    expect(h.requests.map((r) => r.stage).toList(), [
+      AgentStage.prepare,
+      AgentStage.prepare,
+      AgentStage.story,
+      AgentStage.state,
+    ]);
+    // 第二个调研请求带补读指令，点名缺的历史栏与它的读取器。
+    final repair = h.requests[1].items.last;
+    expect(repair['role'], 'user');
+    expect('${repair['content']}', startsWith('【补读】'));
+    expect('${repair['content']}', contains('记忆总结'));
+    expect('${repair['content']}', contains(kReadHistoryToolName));
+    expect(
+      '${repair['content']}',
+      isNot(contains(kReadWorldStateToolName)),
+      reason: '已经读过的栏目不再点名',
+    );
+    // 补读成功后正文请求里两栏结果都在。
+    final storyInput = h.requests[2].items;
+    for (final id in ['p_world', 'p_memory']) {
+      expect(
+        storyInput.any(
+          (i) => i['type'] == 'function_call_output' && i['call_id'] == id,
+        ),
+        isTrue,
+        reason: '正文请求应带 $id 的读取结果',
+      );
+    }
+    expect(
+      '${storyInput.last['content']}',
+      isNot(contains('【补读提醒】')),
+      reason: '两栏已齐全，正文指令不再提醒',
+    );
+    expect(result.content, contains('殿前风冷'));
+    expect(result.maintenanceCompleted, isTrue);
+    expect(result.frames, 4);
+  });
+
+  test('补读围栏有上限：始终只读一栏时，调研用尽后正文再提醒一次', () async {
+    final copy = workingCopy();
+    final h = harness(
+      copy: copy,
+      maxPrepFrames: 2,
+      script: [
+        // 两次都只读世界状态；第二次是重复读取，会被护栏拒绝，缺栏仍在。
+        AiCallResult(
+          content: '',
+          toolCalls: [readCall('p_world1', AgentStateSection.worldState)],
+          promptTokens: 1,
+          completionTokens: 1,
+          responseId: 'resp_w1',
+        ),
+        AiCallResult(
+          content: '',
+          toolCalls: [readCall('p_world2', AgentStateSection.worldState)],
+          promptTokens: 1,
+          completionTokens: 1,
+          responseId: 'resp_w2',
+        ),
+        storyTurn(),
+        maintenanceFrame('m1'),
+      ],
+    );
+
+    final result = await run(h.runner);
+
+    expect(h.requests.map((r) => r.stage).toList(), [
+      AgentStage.prepare,
+      AgentStage.prepare,
+      AgentStage.story,
+      AgentStage.state,
+    ]);
+    expect('${h.requests[1].items.last['content']}', startsWith('【补读】'));
+    // 调研步的重复读取回传「补读缺栏」而不是维护步的锚点说明。
+    final refused = result.outcomes.firstWhere((o) => o.callId == 'p_world2');
+    expect(refused.message, contains('不再重复读取'));
+    expect(refused.message, isNot(contains('维护步')));
+    expect(
+      refused.modelOutput,
+      contains('若还有栏目未读取，请补读缺少的栏目'),
+    );
+    // 调研回合用尽 → 正文指令再点名缺栏，给模型最后一次补读机会。
+    final storyDirective = h.requests[2].items.last;
+    expect('${storyDirective['content']}', startsWith('【正文回合】'));
+    expect('${storyDirective['content']}', contains('【补读提醒】'));
+    expect('${storyDirective['content']}', contains('记忆总结'));
+    expect(
+      '${storyDirective['content']}',
+      contains(kReadHistoryToolName),
+    );
+    // 正文照常产出，维护仍可落两栏。
+    expect(result.content, contains('殿前风冷'));
+    expect(result.maintenanceCompleted, isTrue);
+  });
+
+  test('补读指令最多催两次：之后不再追加，交由正文提醒', () async {
+    final copy = workingCopy();
+    final h = harness(
+      copy: copy,
+      // 总上限留得很宽：真正让调研停下的是「催满两次后仍只重复读」的护栏。
+      maxPrepFrames: 6,
+      script: [
+        for (final id in ['w1', 'w2', 'w3'])
+          AiCallResult(
+            content: '',
+            toolCalls: [readCall(id, AgentStateSection.worldState)],
+            promptTokens: 1,
+            completionTokens: 1,
+            responseId: 'resp_$id',
+          ),
+        storyTurn(),
+        maintenanceFrame('m1'),
+      ],
+    );
+
+    await run(h.runner);
+
+    // 只发了 3 个调研帧：首帧 + 两次补读；催满后不再空烧第 4 帧。
+    expect(
+      h.requests.where((r) => r.stage == AgentStage.prepare),
+      hasLength(3),
+    );
+    final lastPrepare = h.requests
+        .where((r) => r.stage == AgentStage.prepare)
+        .last;
+    final repairs = lastPrepare.items
+        .where(
+          (i) =>
+              i['role'] == 'user' && '${i['content']}'.startsWith('【补读】'),
+        )
+        .toList();
+    expect(repairs, hasLength(kAgentMaxPrepareRepairs));
+    expect('${repairs.last['content']}', contains('记忆总结'));
+    // 正文回合的补读提醒兜底。
+    final storyRequest = h.requests.singleWhere(
+      (r) => r.stage == AgentStage.story,
+    );
+    expect(
+      '${storyRequest.items.last['content']}',
+      contains('【补读提醒】'),
+    );
+  });
+
   test('维护漏改世界状态 → 缺口点名世界编辑器，修复回合补齐后完成', () async {
     final copy = workingCopy();
     final h = harness(
@@ -555,6 +724,11 @@ void main() {
 
     final result = await run(h.runner);
 
+    // 调研空手结束时正文指令会再点名缺栏；模型这次没补，维护步仍允许补读。
+    expect(
+      '${h.requests[1].items.last['content']}',
+      contains('【补读提醒】'),
+    );
     final read = result.outcomes.firstWhere((o) => o.callId == 'm_read');
     expect(read.applied, isTrue);
     expect(copy.memorySummary, contains('主角前往主峰'));
@@ -714,7 +888,10 @@ void main() {
       script: [
       AiCallResult(
         content: '',
-        toolCalls: [readCall('p1', AgentStateSection.memorySummary)],
+        toolCalls: [
+          readCall('p1_world', AgentStateSection.worldState),
+          readCall('p1', AgentStateSection.memorySummary),
+        ],
         promptTokens: 2,
         completionTokens: 3,
         cachedTokensIn: 1,
@@ -1083,7 +1260,10 @@ void main() {
           reasoningItems: const [
             AiReasoningItem(id: 'r_prep', text: prepareLong),
           ],
-          toolCalls: [readCall('p1', AgentStateSection.memorySummary)],
+          toolCalls: [
+            readCall('p1_world', AgentStateSection.worldState),
+            readCall('p1', AgentStateSection.memorySummary),
+          ],
           promptTokens: 1,
           completionTokens: 1,
           responseId: 'resp_prep',
@@ -1134,7 +1314,10 @@ void main() {
           reasoningItems: const [
             AiReasoningItem(id: 'r_prep', text: prepareLong),
           ],
-          toolCalls: [readCall('p1', AgentStateSection.memorySummary)],
+          toolCalls: [
+            readCall('p1_world', AgentStateSection.worldState),
+            readCall('p1', AgentStateSection.memorySummary),
+          ],
           promptTokens: 1,
           completionTokens: 1,
           responseId: 'resp_prep',
@@ -1179,7 +1362,10 @@ void main() {
           reasoningItems: const [
             AiReasoningItem(id: 'r_prep', text: prepareLong),
           ],
-          toolCalls: [readCall('p1', AgentStateSection.memorySummary)],
+          toolCalls: [
+            readCall('p1_world', AgentStateSection.worldState),
+            readCall('p1', AgentStateSection.memorySummary),
+          ],
           promptTokens: 1,
           completionTokens: 1,
           responseId: 'resp_prep',
@@ -1221,7 +1407,10 @@ void main() {
           reasoningItems: const [
             AiReasoningItem(id: 'r_prep', text: prepareLong),
           ],
-          toolCalls: [readCall('p1', AgentStateSection.memorySummary)],
+          toolCalls: [
+            readCall('p1_world', AgentStateSection.worldState),
+            readCall('p1', AgentStateSection.memorySummary),
+          ],
           promptTokens: 1,
           completionTokens: 1,
           responseId: 'resp_prep',
