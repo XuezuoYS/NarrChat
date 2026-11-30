@@ -23,6 +23,10 @@ const String _probeItemLabel = '触发检查到更新的提示框（即使版本
 /// R3 起版本是"按库逐个看"，不再有单一数据库版本入口。
 const String _versionItemLabel = '查看各数据库版本';
 
+/// 模拟真实启动拦截的调试入口（进入后无法返回）。
+const String _blockItemLabel =
+    '模拟数据库 major 版本过新拦截（无法返回，只能退出程序 / 手动重启）';
+
 /// 读版本就抛错的服务替身（模拟库被占用 / 损坏）。
 class _ThrowingDebugDatabaseService extends FakeDebugDatabaseService {
   @override
@@ -61,6 +65,14 @@ Future<void> _tapProbeItem(WidgetTester tester) async {
 /// 点击「查看各数据库版本」入口。
 Future<void> _tapVersionItem(WidgetTester tester) async {
   final target = find.text(_versionItemLabel);
+  expect(target, findsOneWidget);
+  await tester.tap(target);
+  await tester.pumpAndSettle();
+}
+
+/// 点击「模拟数据库 major 版本过新拦截」入口。
+Future<void> _tapBlockItem(WidgetTester tester) async {
+  final target = find.text(_blockItemLabel);
   expect(target, findsOneWidget);
   await tester.tap(target);
   await tester.pumpAndSettle();
@@ -164,6 +176,53 @@ void main() {
 
     expect(find.text('数据库版本'), findsNothing);
     expect(find.text('读取数据库版本失败：Bad state: 数据库已被占用'), findsOneWidget);
+    await flushNotices(tester);
+  });
+
+  testWidgets('模拟数据版本过新：进入真实拦截页，路由栈清空、无任何返回出口', (tester) async {
+    final service = FakeUpdateCheckService([const NoRelease()]);
+    await _pumpDebugScreen(tester, service);
+
+    await _tapBlockItem(tester);
+
+    // 与真实启动拦截同一套界面：版本、涉及数据、两个动作。
+    expect(find.text('需要更新 NarrChat'), findsOneWidget);
+    expect(
+      find.text('999.9999（9999999）'),
+      findsOneWidget,
+      reason: '数据版本取两段式最大值，真实版本短时间内追不平',
+    );
+    expect(find.text('3.5（30005）'), findsOneWidget, reason: '程序支持');
+    expect(find.text('退出程序'), findsOneWidget);
+    expect(find.text('检查更新'), findsOneWidget);
+
+    // 必须手动重启：调试页连同整条路由栈都已被移除，没有任何退回去的路。
+    expect(find.byType(DebugScreen), findsNothing);
+    expect(find.byType(BackButton), findsNothing);
+    expect(
+      tester.state<NavigatorState>(find.byType(Navigator)).canPop(),
+      isFalse,
+      reason: '路由栈已清空，页面内无法返回',
+    );
+
+    // 遮罩不可点穿。
+    await tester.tapAt(const Offset(6, 6));
+    await tester.pump();
+    expect(find.text('需要更新 NarrChat'), findsOneWidget);
+  });
+
+  testWidgets('模拟数据版本过新：检查更新走注入服务，且不给「跳过此版本」', (tester) async {
+    final service = FakeUpdateCheckService([const UpdateAvailable(_release)]);
+    await _pumpDebugScreen(tester, service);
+
+    await _tapBlockItem(tester);
+    await tester.tap(find.text('检查更新'));
+    await tester.pumpAndSettle();
+
+    expect(service.calls, 1);
+    expect(service.includePrereleaseValues.single, isTrue, reason: '强制含预发布');
+    expect(find.text('发现新版本'), findsOneWidget);
+    expect(find.text('跳过此版本'), findsNothing, reason: '唯一能救数据的版本不许跳过');
     await flushNotices(tester);
   });
 

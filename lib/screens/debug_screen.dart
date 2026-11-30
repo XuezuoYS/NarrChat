@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../database/db_schema.dart';
+import '../database/db_version.dart';
+import '../database/db_version_scan.dart';
 import '../services/debug_database_service.dart';
 import '../services/debug_file_service.dart';
 import '../services/update_check_service.dart';
@@ -9,12 +12,21 @@ import '../widgets/app_notice_overlay.dart';
 import '../widgets/island_bar.dart';
 import '../widgets/narr_chat_app_bar.dart';
 import '../widgets/update_available_dialog.dart';
+import 'database_update_required_app.dart';
 import 'debug_files_screen.dart';
+
+/// 调试拦截用的「数据版本」：两段式能表示的最大值（`999.9999`）。
+///
+/// 取最大值是为了让真实版本在可见的时间内永远追不平它——模拟出来的
+/// 「数据比程序新」不会因为程序升级而失效。
+const int _debugNewerMajorVersion =
+    999 * kDbVersionMinorBase + kDbVersionMinorMax;
 
 /// 「调试」页面：隐藏的调试选项菜单（由设置→关于页连点版本号进入）。
 ///
-/// 目前提供三个入口：只读浏览全部数据文件；查看各数据库版本；
-/// 触发「发现新版本」提示框（调试用，即使版本相同或更旧也触发）。
+/// 目前提供四个入口：只读浏览全部数据文件；查看各数据库版本；
+/// 触发「发现新版本」提示框（调试用，即使版本相同或更旧也触发）；
+/// 模拟数据 major 版本过新拦截（进入后与真实启动拦截一样无法返回）。
 /// 后续调试功能可在此追加选项。
 class DebugScreen extends StatelessWidget {
   /// [databaseService] / [fileService] 供测试注入；缺省使用真实实现。
@@ -99,6 +111,30 @@ class DebugScreen extends StatelessWidget {
     }
   }
 
+  /// 模拟「数据 major 版本比程序新」的启动拦截（调试用）。
+  ///
+  /// 和真实触发完全同一条路：**清空路由栈**只留拦截页，页面没有返回 / 关闭入口，
+  /// 遮罩不可点穿，系统返回键退出程序——想回到正常界面只能退出程序后手动重启。
+  /// 数据本身不动（合成的版本号只喂给页面）。
+  void _triggerDatabaseVersionBlock(BuildContext context) {
+    final block = DbVersionBlock(
+      appVersion: userDataDbVersion,
+      // 取两段式能表示的最大版本，保证真实版本短时间内追不平它。
+      newestDbVersion: _debugNewerMajorVersion,
+      labels: const ['书籍目录库', '2 本书库'],
+    );
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(
+        builder: (_) => DatabaseUpdateRequiredPage(
+          block: block,
+          // 检查更新沿用注入的服务（测试替身）；生产为 null → 真实 GitHub 实现。
+          updateService: updateService,
+        ),
+      ),
+      (route) => false,
+    );
+  }
+
   /// 触发「发现新版本」提示框（调试用）：不管开关与版本比较，绕过 24h 节流，
   /// 仅演示远端最新 Release 的提示框；检查失败 / 无发布时以悬浮通知提示。
   /// 返回值（跳过版本等）不落盘，避免污染真实的启动检查状态。
@@ -151,6 +187,12 @@ class DebugScreen extends StatelessWidget {
             icon: Icons.system_update_alt,
             label: '触发检查到更新的提示框（即使版本相同或更旧也触发）',
             onTap: () => _probeUpdateDialog(context),
+          ),
+          const SizedBox(height: 12),
+          _DebugOptionCard(
+            icon: Icons.block,
+            label: '模拟数据库 major 版本过新拦截（无法返回，只能退出程序 / 手动重启）',
+            onTap: () => _triggerDatabaseVersionBlock(context),
           ),
         ],
       ),
