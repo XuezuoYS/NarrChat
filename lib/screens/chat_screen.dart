@@ -56,6 +56,7 @@ import '../widgets/app_notice_overlay.dart';
 import '../widgets/brand_logo.dart';
 import '../widgets/bookmark_count_icon.dart';
 import '../widgets/bookmark_dialogs.dart';
+import '../widgets/branch_entry_button.dart';
 import '../widgets/chat_bubble.dart';
 import '../widgets/composer_input_mode.dart';
 import '../widgets/copy_chain_dialog.dart';
@@ -88,11 +89,12 @@ const double _kWideBreakpoint = 900;
 /// 窗口很窄时（比例上限低于默认宽度）以默认宽度为下限兜底。
 const double _kSidebarMaxWidthRatio = 0.4;
 
-/// 顶栏分支入口在「书名行」里最多占的比例：书名至少保留 3/5。
+/// 顶栏分支入口在「书名行」里最多占的比例：书名至少保留 1/2。
 ///
 /// 分支入口原先挂在顶栏 `actions` 里、宽度不设限，窄屏下长分支名会把书名
-/// 挤成 0；现在与书名同处一行，并按此比例封顶。
-const double _kBranchEntryMaxWidthRatio = 2 / 5;
+/// 挤成 0；现在与书名同处一行，并按此比例封顶。上限之内若仍放不下分支名
+/// 的前两个字，入口会收成方形图标按钮（见 [BranchEntryButton]）。
+const double _kBranchEntryMaxWidthRatio = 1 / 2;
 
 /// 消息与输入框的最大内容宽度。
 const double _kContentMaxWidth = 760;
@@ -2980,7 +2982,8 @@ class _ChatScreenState extends State<ChatScreen>
   ///
   /// 刻意**不**在 _buildAppBar 里 context.watch：那会把整个对话页订阅到
   /// RoundProvider，流式每个增量都重建全部气泡（实测破坏重建范围）。
-  /// 顶栏只在入口处用一个 Consumer 局部订阅。
+  /// 顶栏只在入口处用 `Selector` 订阅这个字符串——流式增量不重建入口，
+  /// 改名 / 切分支时立即更新。
   static String _branchLabelOf(RoundProvider provider) {
     final name = provider.currentBranch?.branchName.trim() ?? '';
     return name.isEmpty ? '主线' : name;
@@ -3079,7 +3082,7 @@ class _ChatScreenState extends State<ChatScreen>
         tooltip: '返回书籍列表',
         onPressed: () => Navigator.of(context).maybePop(),
       ),
-      // 书名与分支入口同处标题行：分支入口贴右且最多占 2/5；宽屏岛出现时
+      // 书名与分支入口同处标题行：分支入口贴右且最多占 1/2；宽屏岛出现时
       // 只有书名让到岛左侧，分支入口保持原位、不会跟着跳到左边。
       title: book?.title ?? '对话',
       onTitleTap: book == null
@@ -3118,21 +3121,21 @@ class _ChatScreenState extends State<ChatScreen>
   ///
   /// 作为 `titleTrailing` 贴在标题行右缘；宽度上限由统一顶栏按
   /// [_kBranchEntryMaxWidthRatio] 与「不压到驻场岛」共同计算，标签单行省略。
-  /// Builder 只为拿按钮自身的 context：小窗按它的矩形定位在右上角。
+  /// 窄到连分支名前两个字都放不开时，[BranchEntryButton] 会自己收成方形图标。
+  ///
+  /// 用 `Selector` 只订阅分支名：RoundProvider 在流式增量时也会 notify，
+  /// `Consumer` 包整个入口会让宽度测量跟着每个 token 重跑。Builder 只为拿
+  /// 按钮自身的 context：小窗按它的矩形定位在右上角。
   Widget _buildBranchEntry(Book? book) {
-    return Builder(
-      builder: (entryContext) => TextButton.icon(
-        key: const ValueKey('chat-branch-entry'),
-        onPressed: book == null
-            ? null
-            : () => _openBranchPanel(entryContext),
-        icon: const GitBranchIcon(size: 18),
-        label: Consumer<RoundProvider>(
-          builder: (context, provider, _) => Text(
-            _branchLabelOf(provider),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+    return Selector<RoundProvider, String>(
+      selector: (_, provider) => _branchLabelOf(provider),
+      builder: (context, label, _) => Builder(
+        builder: (entryContext) => BranchEntryButton(
+          key: const ValueKey('chat-branch-entry'),
+          label: label,
+          onPressed: book == null
+              ? null
+              : () => unawaited(_openBranchPanel(entryContext)),
         ),
       ),
     );

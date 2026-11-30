@@ -4,6 +4,7 @@ import 'package:narrchat/chat/branch_panel.dart';
 import 'package:narrchat/providers/round_provider.dart';
 import 'package:narrchat/widgets/ai_bubble_actions.dart';
 import 'package:narrchat/widgets/app_menu.dart';
+import 'package:narrchat/widgets/branch_entry_button.dart';
 import 'package:narrchat/widgets/git_branch_icon.dart';
 
 import 'helpers/chat_harness.dart';
@@ -12,6 +13,7 @@ import 'helpers/notice_harness.dart';
 
 /// 对话页的分支 UI 接线：
 /// - 顶栏分支入口用统一 Git 图标，点开是贴着入口的小窗（不居中、不暗化背景）；
+/// - 窄宽时入口最多占标题行 1/2；连分支名前两个字都放不开时收成方形图标按钮；
 /// - 小窗没有关闭按钮，点窗外任意处（含入口本身）关闭；
 /// - 「从此新建分支」放在 AI 气泡右键菜单里（失败代没有该入口，底栏不再有）；
 /// - 非默认分支的链首卡片显示「起始自第 N 轮第 M 代」+ 父 UUID，可跳回分叉点。
@@ -181,9 +183,10 @@ void main() {
     await settle(tester);
   });
 
-  testWidgets('窄屏长分支名：分支入口最多占标题行 2/5，书名至少保留 3/5', (tester) async {
-    // 360dp 竖屏：分支入口原先挂在 actions 里、宽度不设限，长名字会把书名挤成 0。
-    final thread = await _pumpThread(tester, size: const Size(360, 800));
+  testWidgets('窄屏长分支名：分支入口最多占标题行 1/2，书名至少保留 1/2', (tester) async {
+    // 420dp 竖屏：标题行 = 420 − 56（返回）− 144（三枚 48dp 按键）= 220；
+    // 1/2 上限 = 110，长分支名会吃满上限，书名仍保留另一半。
+    final thread = await _pumpThread(tester, size: const Size(420, 800));
     final provider = thread.provider;
     await settle(tester);
 
@@ -206,22 +209,97 @@ void main() {
       findsOneWidget,
       reason: '长分支名不能把书名挤没',
     );
+    expect(
+      find.descendant(of: entry, matching: find.text(longName)),
+      findsOneWidget,
+      reason: '这个宽度放得下前两个字，仍走文字形态（长名省略）',
+    );
+    expect(
+      find.byKey(BranchEntryButton.compactIconKey),
+      findsNothing,
+      reason: '不是图标形态',
+    );
 
     final rowWidth = tester.getSize(row).width;
     final entryWidth = tester.getSize(entry).width;
     final titleWidth = tester.getSize(title).width;
     expect(
       entryWidth,
-      closeTo(rowWidth * 2 / 5, 0.5),
-      reason: '分支入口按 2/5 封顶（实际 ${entryWidth}px / 行宽 ${rowWidth}px）',
+      closeTo(rowWidth / 2, 0.5),
+      reason: '分支入口按 1/2 封顶（实际 ${entryWidth}px / 行宽 ${rowWidth}px）',
     );
     expect(
       titleWidth,
-      closeTo(rowWidth * 3 / 5, 0.5),
-      reason: '书名保留 3/5（实际 ${titleWidth}px / 行宽 ${rowWidth}px）',
+      closeTo(rowWidth / 2, 0.5),
+      reason: '书名保留 1/2（实际 ${titleWidth}px / 行宽 ${rowWidth}px）',
     );
 
     // 截断后入口仍可点开分支面板，完整分支名在面板里能查。
+    await _openBranchPanel(tester);
+    expect(
+      find.descendant(
+        of: find.byType(BranchPanel),
+        matching: find.text(longName),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('连两个字都放不开：入口收成方形图标按钮，不再留文字空白', (tester) async {
+    // 360dp：标题行 = 360 − 56 − 144 = 160；1/2 上限 = 80。入口自带的
+    // 图标 / 间距 / 内边距约 54dp，标签区只剩约 26dp，放不下两个字。
+    final thread = await _pumpThread(tester, size: const Size(360, 800));
+    final provider = thread.provider;
+    await settle(tester);
+
+    const longName = '一个特别特别长的分支名字用来验证它不会把书名挤没';
+    await tester.runAsync(
+      () => provider.forkBranch(round: provider.rounds.first, title: longName),
+    );
+    await tester.runAsync(() => provider.loadRounds(kHarnessBookUuid));
+    await settle(tester);
+    expect(provider.currentBranch?.branchName, longName);
+
+    final row = find.byKey(const ValueKey('app-bar-title-row'));
+    final entry = _branchEntry();
+    final title = find.byKey(const ValueKey('app-bar-title-area'));
+    final entrySize = tester.getSize(entry);
+    final titleWidth = tester.getSize(title).width;
+    final rowWidth = tester.getSize(row).width;
+
+    expect(find.byKey(BranchEntryButton.compactIconKey), findsOneWidget);
+    expect(
+      find.descendant(of: entry, matching: find.byType(Text)),
+      findsNothing,
+      reason: '文字区整体收起，避免图标右边一块显示不出字的空白',
+    );
+    expect(
+      entrySize.width,
+      closeTo(entrySize.height, 0.5),
+      reason: '按钮是正方形（实际 ${entrySize.width}×${entrySize.height}）',
+    );
+    expect(
+      entrySize.width,
+      lessThan(rowWidth / 2),
+      reason: '省下的宽度应还给书名（入口 ${entrySize.width}px / 上限 ${rowWidth / 2}px）',
+    );
+    expect(
+      titleWidth,
+      closeTo(rowWidth - entrySize.width, 0.5),
+      reason: '书名拿到入口以外的全部宽度',
+    );
+    expect(
+      find.descendant(of: title, matching: find.text('测试书')),
+      findsOneWidget,
+      reason: '书名不能被挤没',
+    );
+    expect(
+      find.byTooltip(longName),
+      findsOneWidget,
+      reason: '图标形态用 Tooltip 补全完整分支名',
+    );
+
+    // 图标按钮仍可点开分支面板，完整分支名在面板里能查。
     await _openBranchPanel(tester);
     expect(
       find.descendant(

@@ -33,7 +33,7 @@ void main() {
           title: longTitle,
           // 对话页分支入口这类「贴标题行右缘」的部件：岛出现时只让正文让位。
           titleTrailing: trailing,
-          titleTrailingMaxWidthRatio: trailing == null ? null : 2 / 5,
+          titleTrailingMaxWidthRatio: trailing == null ? null : 1 / 2,
           actions: actions,
         ),
         body: const SizedBox.expand(),

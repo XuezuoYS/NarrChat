@@ -91,7 +91,7 @@ class NarrChatAppBar extends StatefulWidget implements PreferredSizeWidget {
 
   /// [titleTrailing] 最多占标题行的比例（0~1）；null 表示不额外封顶。
   ///
-  /// 对话页传 2/5，保证书名至少还有 3/5。
+  /// 对话页传 1/2，保证书名至少还有 1/2。
   final double? titleTrailingMaxWidthRatio;
 
   /// 本页是否承接驻场岛槽位（沉浸式页面可关闭）。
