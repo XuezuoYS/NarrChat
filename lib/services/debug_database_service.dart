@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../database/database_helper.dart';
 import '../database/db_open.dart';
 import '../database/db_schema.dart';
+import '../database/db_version.dart';
 import '../database/migration/migration_paths.dart';
 import 'app_repositories.dart';
 import 'app_stores.dart';
@@ -86,7 +88,7 @@ class DebugDbInfo {
   final String label;
   final String path;
 
-  /// 应用当前期望的 schema 版本（`user_data` 下各库统一）。
+  /// 应用当前期望的 schema 版本（按库种取值：user_data / 缓存 / 同步 / R2 遗留）。
   final int expectedVersion;
 
   /// 库文件实际的 `user_version`（不存在时为 0）。
@@ -96,6 +98,12 @@ class DebugDbInfo {
   final bool exists;
 
   bool get versionMatches => exists && actualVersion == expectedVersion;
+
+  /// 实际版本的人读形式：`3.5（30005）` / `27（旧编号）`。
+  String get actualVersionText => dbVersionLabel(actualVersion);
+
+  /// 期望版本的人读形式。
+  String get expectedVersionText => dbVersionLabel(expectedVersion);
 }
 
 /// 调试数据库访问抽象（可注入替身，避免测试触碰真实库）。
@@ -182,7 +190,7 @@ class SqliteDebugDatabaseService implements DebugDatabaseService {
           id: entry.id,
           label: entry.label,
           path: entry.path,
-          expectedVersion: userDataDbVersion,
+          expectedVersion: _expectedVersionOf(entry.id),
           actualVersion: version,
           sizeBytes: size,
           exists: exists,
@@ -190,6 +198,14 @@ class SqliteDebugDatabaseService implements DebugDatabaseService {
       );
     }
     return result;
+  }
+
+  /// 每个库自己的期望版本：缓存 / 同步库独立管理，R2 遗留备份停在旧编号。
+  static int _expectedVersionOf(String id) {
+    if (id == 'cache') return localCacheDbVersion;
+    if (id == 'sync') return localSyncDbVersion;
+    if (id == 'legacy-backup') return DatabaseHelper.currentDbVersion;
+    return userDataDbVersion;
   }
 
   @override

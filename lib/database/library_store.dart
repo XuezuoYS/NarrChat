@@ -112,8 +112,8 @@ class LibraryDb implements LibraryStore {
         await _insertMeta(db, masterUuidOverride ?? UuidUtils.generateUuidV4());
       },
       onUpgrade: (db, oldVersion, newVersion) async {
-        // 22 → 23：删除时记录轮号。老墓碑没有这一列，升级后保持 NULL。
-        if (oldVersion < 23 &&
+        // 3.1（旧编号 23）：删除时记录轮号。老墓碑没有这一列，升级后保持 NULL。
+        if (oldVersion < schemaV31 &&
             !await columnExists(db, 'books', 'deleted_round_index')) {
           await db.execute(
             'ALTER TABLE books ADD COLUMN deleted_round_index INTEGER',
@@ -214,7 +214,10 @@ class LibraryDb implements LibraryStore {
     _db = null;
   }
 
-  static Future<void> _insertMeta(Database db, String masterUuid) async {
+  static Future<void> _insertMeta(
+    DatabaseExecutor db,
+    String masterUuid,
+  ) async {
     await db.insert('meta', {
       'master_uuid': masterUuid,
       'database_version': userDataDbVersion,

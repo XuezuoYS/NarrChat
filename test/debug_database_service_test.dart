@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:narrchat/database/database_helper.dart';
 import 'package:narrchat/database/db_schema.dart';
 import 'package:narrchat/services/debug_database_service.dart';
 import 'package:path/path.dart' as p;
@@ -41,6 +42,22 @@ void main() {
     expect(library.sizeBytes, greaterThan(0));
     expect(library.expectedVersion, userDataDbVersion);
     expect(library.actualVersion, userDataDbVersion);
+    expect(library.versionMatches, isTrue);
+    expect(library.actualVersionText, '3.5（30005）');
+
+    // 本地库独立管理版本，R2 遗留备份停在旧编号。
+    expect(
+      databases.firstWhere((d) => d.id == 'cache').expectedVersion,
+      localCacheDbVersion,
+    );
+    expect(
+      databases.firstWhere((d) => d.id == 'sync').expectedVersion,
+      localSyncDbVersion,
+    );
+    expect(
+      databases.firstWhere((d) => d.id == 'legacy-backup').expectedVersion,
+      DatabaseHelper.currentDbVersion,
+    );
 
     final book = databases.firstWhere((d) => d.id == 'book:$bookUuid');
     expect(book.label, isNotEmpty);

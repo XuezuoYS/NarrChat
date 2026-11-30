@@ -114,8 +114,8 @@ void main() {
           id: 'library',
           label: '书籍目录库',
           path: '/x/narrchat_library.db',
-          expectedVersion: 22,
-          actualVersion: 22,
+          expectedVersion: 30005,
+          actualVersion: 30005,
           sizeBytes: 10,
           exists: true,
         ),
@@ -123,8 +123,8 @@ void main() {
           id: 'book:b1',
           label: '书 b1',
           path: '/x/books/narrbook_b1.db',
-          expectedVersion: 22,
-          actualVersion: 20,
+          expectedVersion: 30005,
+          actualVersion: 30003,
           sizeBytes: 20,
           exists: true,
         ),
@@ -132,7 +132,7 @@ void main() {
           id: 'sync',
           label: '本地同步库',
           path: '/x/local_db/sync.db',
-          expectedVersion: 1,
+          expectedVersion: 30000,
           actualVersion: 0,
           sizeBytes: 0,
           exists: false,
@@ -144,10 +144,10 @@ void main() {
 
     expect(find.text('数据库版本'), findsOneWidget);
     expect(find.textContaining('3.0 起数据分成多个库文件'), findsOneWidget);
-    // 版本一致：只显示实际版本。
-    expect(find.text('书籍目录库：22'), findsOneWidget);
+    // 版本一致：只显示实际版本（编码 + 人读形式）。
+    expect(find.text('书籍目录库：3.5（30005）'), findsOneWidget);
     // 版本落后：标出期望值。
-    expect(find.text('书 b1：20（期望 22）'), findsOneWidget);
+    expect(find.text('书 b1：3.3（30003）（期望 3.5（30005））'), findsOneWidget);
     // 文件不存在的库不展示。
     expect(find.textContaining('本地同步库'), findsNothing);
   });

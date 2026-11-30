@@ -198,6 +198,35 @@ void main() {
     await flushNotices(tester);
   });
 
+  testWidgets('导入整组数据：包来自更新版本时弹「需要更新应用」并给下载入口', (tester) async {
+    final service = FakeStorageService(overviewValue: sampleOverview)
+      ..importResult = const StorageImportResult(
+        ok: false,
+        needsAppUpdate: true,
+        downloadUrl: 'https://github.com/XuezuoYS/NarrChat/releases',
+        message: '导出包来自更新版本的 NarrChat（数据版本 4.5（40005），'
+            '当前程序支持到 3.5（30005）），请先更新应用再导入。',
+      );
+
+    await tester.pumpWidget(
+      wrap(service, filePick: () async => 'C:/data/narrchat.zip'),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('导入整组数据'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开始导入'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('需要更新应用'), findsOneWidget);
+    expect(find.textContaining('请先更新应用再导入'), findsOneWidget);
+    expect(find.text('前往下载最新版'), findsOneWidget);
+
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
+    expect(find.text('需要更新应用'), findsNothing);
+  });
+
   testWidgets('导入整组数据：取消选择文件时不调导入', (tester) async {
     final service = FakeStorageService(overviewValue: sampleOverview);
     await tester.pumpWidget(wrap(service, filePick: () async => null));

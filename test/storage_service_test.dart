@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:narrchat/database/db_schema.dart';
 import 'package:narrchat/services/storage_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'helpers/fakes.dart';
 
@@ -31,6 +33,60 @@ void main() {
   void writeImage(String name, List<int> bytes, DateTime modified) {
     final file = File(p.join(imgDir.path, name))..writeAsBytesSync(bytes);
     file.setLastModifiedSync(modified);
+  }
+
+  /// 把一段 SQLite 字节的 `user_version` 改成 [version] 再读回来。
+  Future<List<int>> patchUserVersion(List<int> bytes, int version) async {
+    final tmp = File(
+      p.join(
+        stack.rootDir.path,
+        'patch_${DateTime.now().microsecondsSinceEpoch}.db',
+      ),
+    );
+    await tmp.writeAsBytes(bytes, flush: true);
+    final db = await databaseFactory.openDatabase(
+      tmp.path,
+      options: OpenDatabaseOptions(singleInstance: false),
+    );
+    try {
+      await db.execute('PRAGMA user_version = $version');
+    } finally {
+      await db.close();
+    }
+    final patched = await tmp.readAsBytes();
+    await tmp.delete();
+    return patched;
+  }
+
+  /// 重写导出包：改目录库版本与清单里的 `schemaVersion`（造「别版本导出」的包）。
+  Future<String> rewriteArchive(
+    String archivePath, {
+    required int libraryVersion,
+    required int manifestSchemaVersion,
+  }) async {
+    final source = ZipDecoder().decodeBytes(File(archivePath).readAsBytesSync());
+    final out = Archive();
+    for (final file in source.files) {
+      if (!file.isFile) continue;
+      final bytes = file.content as List<int>;
+      if (file.name == 'user_data/narrchat_library.db') {
+        final patched = await patchUserVersion(bytes, libraryVersion);
+        out.addFile(ArchiveFile(file.name, patched.length, patched));
+      } else if (file.name == LocalStorageService.manifestFileName) {
+        final manifest = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        manifest['schemaVersion'] = manifestSchemaVersion;
+        final patched = utf8.encode(jsonEncode(manifest));
+        out.addFile(ArchiveFile(file.name, patched.length, patched));
+      } else {
+        out.addFile(ArchiveFile(file.name, bytes.length, bytes));
+      }
+    }
+    final target = p.join(
+      stack.rootDir.path,
+      'patched_${DateTime.now().microsecondsSinceEpoch}.zip',
+    );
+    await File(target).writeAsBytes(ZipEncoder().encode(out), flush: true);
+    return target;
   }
 
   test('listImages：仅列允许扩展名，按修改时间倒序', () async {
@@ -233,5 +289,66 @@ void main() {
     );
     expect(missing.ok, isFalse);
     expect(missing.message, isNotEmpty);
+  });
+
+  test('importArchive：包里数据 major 更高时拒绝，给下载页且不动本地', () async {
+    await stack.seedBook(title: '包里的书');
+    final outDir = Directory(p.join(stack.rootDir.path, 'out_newer'))
+      ..createSync();
+    final archivePath = await service.exportArchive(
+      targetDirPath: outDir.path,
+      fileName: 'narrchat.zip',
+    );
+    final patched = await rewriteArchive(
+      archivePath,
+      libraryVersion: 40005,
+      manifestSchemaVersion: 40005,
+    );
+
+    final target = await TestStack.create(prefix: 'narrchat_import_newer_');
+    addTearDown(target.dispose);
+    final result = await LocalStorageService(
+      stores: target.stores,
+    ).importArchive(archivePath: patched);
+
+    expect(result.ok, isFalse);
+    expect(result.needsAppUpdate, isTrue);
+    expect(result.message, contains('请先更新应用'));
+    expect(result.downloadUrl, contains('/releases'));
+    expect(
+      await target.stores.library.books(),
+      isEmpty,
+      reason: '拒绝时一个文件都不落地',
+    );
+  });
+
+  test('importArchive：旧版本包照常导入，打开时自动升级到当前版本', () async {
+    final bookUuid = await stack.seedBook(title: '旧包里的书');
+    final outDir = Directory(p.join(stack.rootDir.path, 'out_older'))
+      ..createSync();
+    final archivePath = await service.exportArchive(
+      targetDirPath: outDir.path,
+      fileName: 'narrchat.zip',
+    );
+    final patched = await rewriteArchive(
+      archivePath,
+      libraryVersion: 27,
+      manifestSchemaVersion: 27,
+    );
+
+    final target = await TestStack.create(prefix: 'narrchat_import_old_');
+    addTearDown(target.dispose);
+    final result = await LocalStorageService(
+      stores: target.stores,
+    ).importArchive(archivePath: patched);
+
+    expect(result.ok, isTrue, reason: result.message);
+    final rows = await target.stores.library.books();
+    expect(rows.map((row) => row.bookUuid), [bookUuid]);
+    expect(
+      await target.stores.library.databaseVersion(),
+      userDataDbVersion,
+      reason: '旧编号数据在打开时自动升级成当前版本',
+    );
   });
 }

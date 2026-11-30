@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -21,6 +20,7 @@ import '../services/cloud_backup/backup_pk.dart';
 import '../services/cloud_backup/backup_planner.dart';
 import '../services/cloud_backup/backup_preview.dart';
 import '../services/cloud_backup/backup_remote.dart';
+import '../services/cloud_backup/backup_replace.dart';
 import '../services/cloud_backup/backup_runner.dart';
 import '../services/cloud_backup/backup_unit.dart';
 import '../services/local_config_service.dart';
@@ -1222,12 +1222,11 @@ class CloudSyncProvider extends ChangeNotifier with WidgetsBindingObserver {
       final bytes = await remote.read(snapshotName);
       await _closeForReplace(unit);
 
-      final target = File(locator.localPathOf(unit));
-      await target.parent.create(recursive: true);
-      final tmp = File('${target.path}.tmp');
-      await tmp.writeAsBytes(bytes, flush: true);
-      if (await target.exists()) await target.delete();
-      await tmp.rename(target.path);
+      // 版本预检 + 原子替换：快照 major 比程序新时这里会抛错，本地文件不动。
+      await replaceDatabaseFileWithBytes(
+        path: locator.localPathOf(unit),
+        bytes: bytes,
+      );
       await _afterUnitReplaced(unit);
 
       await onDataRestored?.call();
@@ -1355,12 +1354,10 @@ class CloudSyncProvider extends ChangeNotifier with WidgetsBindingObserver {
         if (manifest == null) return '云端清单缺失';
         final bytes = await remote.read(manifest.snapshotName);
         await _closeForReplace(plan.unit);
-        final target = File(locator.localPathOf(plan.unit));
-        await target.parent.create(recursive: true);
-        final tmp = File('${target.path}.tmp');
-        await tmp.writeAsBytes(bytes, flush: true);
-        if (await target.exists()) await target.delete();
-        await tmp.rename(target.path);
+        await replaceDatabaseFileWithBytes(
+          path: locator.localPathOf(plan.unit),
+          bytes: bytes,
+        );
         await _afterUnitReplaced(plan.unit);
       } else {
         final error = _firstErrorOf(await _runLocalPush(remote, plan));

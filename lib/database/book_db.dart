@@ -127,23 +127,23 @@ class BookDb implements BookStore {
     return BookDb._(meta.bookUuid, db);
   }
 
-  /// 书库升级：v24 补 `book_meta.book_cover_img`，v25 补 `round_stack` 的
-  /// 非创作步子模型（subagent）统计四列，v27 补 `bookmarks` 表。
+  /// 书库升级：3.2 补 `book_meta.book_cover_img`，3.3 补 `round_stack` 的
+  /// 非创作步子模型（subagent）统计四列，3.5 补 `bookmarks` 表。
   ///
   /// 书库是「一本书一个文件」，老书在**各自首次打开时**补列；加列前先查
   /// `PRAGMA table_info`，进度领先于版本号的库重复执行也不会报 duplicate column。
   /// 极老的测试库可能没有 `round_stack`：确认表存在才加列，避免把「缺表」再
   /// 变成一次无法打开的迁移失败。
   static Future<void> _upgradeSchema(
-    Database db,
+    DatabaseExecutor db,
     int oldVersion,
     int newVersion,
   ) async {
-    if (oldVersion < 24 &&
+    if (oldVersion < schemaV32 &&
         !await columnExists(db, 'book_meta', 'book_cover_img')) {
       await db.execute('ALTER TABLE book_meta ADD COLUMN book_cover_img TEXT');
     }
-    if (oldVersion < 25 && await tableExists(db, 'round_stack')) {
+    if (oldVersion < schemaV33 && await tableExists(db, 'round_stack')) {
       const columns = <(String, String)>[
         ('subagent_model_name', 'TEXT'),
         ('subagent_tokens_in', 'INTEGER'),
@@ -155,8 +155,8 @@ class BookDb implements BookStore {
         await db.execute('ALTER TABLE round_stack ADD COLUMN $name $type');
       }
     }
-    // v27：书签表。`IF NOT EXISTS` 幂等，版本回退后再升也不会报错。
-    if (oldVersion < 27) {
+    // 3.5：书签表。`IF NOT EXISTS` 幂等，版本回退后再升也不会报错。
+    if (oldVersion < schemaV35) {
       await createBookmarksTable(db);
     }
     await writeDatabaseVersion(db, 'book_meta', newVersion);

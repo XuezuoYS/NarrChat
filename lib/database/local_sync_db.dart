@@ -23,6 +23,8 @@ class LocalSyncDb {
 
   static final LocalSyncDb instance = LocalSyncDb._();
 
+  /// 旧编号 `1`：本库只会被一次性 R2 迁移（v20 分支搬同步元数据）创建，
+  /// 迁完由 `r2_to_v3` 直接删掉，不参与两段式版本规则。
   static const int _dbVersion = 1;
 
   Database? _database;

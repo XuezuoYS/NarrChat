@@ -183,6 +183,8 @@ class SyncDb implements SyncStore {
     final db = await openAppDatabase(
       path: path,
       version: localSyncDbVersion,
+      // 同步基座是纯派生状态：版本比程序新直接删库重建，下次同步做一次全量比对。
+      rebuildIfTooNew: true,
       onCreate: createSyncSchema,
       onUpgrade: (db, oldVersion, newVersion) async {
         // 同步元数据可重建：升级即整体重建，不写逐版本迁移。

@@ -1,4 +1,4 @@
-# 数据库（R3，schema 27）
+# 数据库（R3，schema 3.5）
 
 > 本文是当前数据库设计指南。上一个版本（单库 `narrchat.db`）已归档到
 > [`docs/old/database_r2.md`](old/database_r2.md)。
@@ -21,9 +21,33 @@ R3 随 v3.0 做破坏性更新，升级后的结构不能交给 1.x / 2.x 使用
   `lib/utils/timestamp_format.dart`，不要自行拼接，也不要用 `datetime()` / `strftime()`
   参与索引查询。
 - 布尔一律用 INTEGER 的 `0` / `1`，并声明 `NOT NULL`。
-- `user_data/` 下各库共用 `PRAGMA user_version = 27`；`local_config/` 下各库独立管理版本。
-  `meta` / `book_meta` 里的 `database_version` 只是迁移后写入的调试镜像，不能用来判断版本。
-  库版本**高于**当前应用支持的版本时直接拒绝打开（不静默降级，见 `openAppDatabase`）。
+- 版本号是**两段式整数**：`major * 10000 + minor`（minor 占后四位，0~9999），
+  例如 `3.5 → 30005`、`3.12 → 30012`。代码里统一用 `lib/database/db_version.dart` 的
+  `DbVersion` / `encodeDbVersion`，不要手拼整数。
+  - **major**：破坏性变更。旧程序读到会读错或写坏，只能升级程序。
+  - **minor**：同 major 内、旧程序仍可安全读写的前向兼容变更（加表、加可空或带默认值的列、加索引）。
+  - `user_data/` 下各库共用 `PRAGMA user_version = 30005`（3.5）；`local_config/` 下各库
+    独立管理（缓存库 3.1、同步基座 3.0）。`meta` / `book_meta` 里的 `database_version`
+    只是迁移后写入的调试镜像，不能用来判断版本。
+  - 旧编号：3.0 之前是 1~27 的单调整数（从 22 起算 3.0，所以 27 = 3.5）。旧编号都小于
+    10000，按「比任何两段式版本都旧」处理，第一次打开时自动升级成编码值。
+- **打开时的行为**（`lib/database/db_open.dart` 的 `openAppDatabase`）：
+  - 库里版本更低 → 在同一事务里跑迁移并写入新版本，失败整体回滚；
+  - 一样 → 什么都不做；
+  - **同 major、更高 minor → 直接兼容使用，绝不回写版本号**（`PRAGMA user_version` 与
+    `database_version` 镜像都不动）。用新版本改过的数据，回到旧设备上还能继续用；
+  - **major 更高 → 不打开**：启动闸门给「需要更新」界面，本地导入 / 云端还原直接拒绝；
+    派生库（缓存 / 同步基座）例外，删库重建即可。
+  - 不用 sqflite 自带的 `version:` 参数：它建表 / 迁移后一定会把 `user_version` 写成传入值，
+    做不到「更高 minor 不降级」。
+- **怎么升版本**：破坏性改造升 major；纯追加升 minor。不要再走「加了表 / 列却不升版本、
+  靠每次打开幂等 ensure 补齐」的老路——历史上的 27 就是这么把 3.1.0 关在门外的。
+- **minor 变更的红线**（老程序会照常读写这份库）：
+  - 新列必须可空或有默认值；不要改既有列的类型 / 约束 / 语义 / 值域，也不要加会拦住老写入的触发器；
+  - **尽量避免整行覆盖式写入**（`ConflictAlgorithm.replace` 一把梭，或只用部分列 replace）：
+    老程序这么写会把新列冲成默认值。新写入优先 `INSERT ... ON CONFLICT DO UPDATE` 只更新
+    自己认识的列；现有那批 `replace` 写入算历史债，改到哪清到哪；
+  - 新列只放「丢了也不伤数据」的展示 / 派生信息，别当唯一信源。
 - 索引按实际查询在 DDL 中建设和调整，本文不逐项列索引。
 - 下文是结构和行为指南；具体 DDL 的唯一来源是 `lib/database/db_schema.dart`。
 
@@ -381,6 +405,11 @@ Token 统计卡只显示主模型；否则分别显示主模型 / 子模型 / �
 - 同步提示分别说明 Library 和 Mods 的状态，书籍合并显示“同步了 x 本书”。
 - 本机没有、云端有清单的库（换设备后的第一轮，或本机文件被手动删掉）会自动下载
   对应快照补建文件，不再出现“列表里有书、打开报缺文件”。
+- **快照落盘前先看它自己的 `user_version`**（`backup_replace.dart`）：
+  - major 比程序新 → 中止整轮同步，提示「请先更新应用再同步」，本地文件一个字节都不动；
+  - 同 major 更高 minor → 照常下载替换，打开时兼容使用、不回写版本，
+    所以旧设备不会把云端的版本降级；
+  - 旧版本 / 旧编号 → 照常下载，打开时自动升级（升级后内容摘要不变，不会平白多推一代）。
 - 不迁移旧版本云端快照，也不做“检测到旧数据”的提示。
 
 ### 合并与还原
@@ -422,6 +451,12 @@ Token 统计卡只显示主模型；否则分别显示主模型 / 子模型 / �
 只支持导出 / 导入一组完整的 `user_data/`（包含图片），打包命名为 `narrchat.zip`。
 导入时分别合并 Library、Mods 和各书库；书内信源与整本书冲突仍按上面的规则处理。
 
+版本规则（`importArchive` 先扫包内全部库文件再落地）：
+
+- 包里数据 **major 比程序新** → 拒绝，一个文件都不落地；界面弹「需要更新应用」并给下载页；
+- 旧版本 / 旧编号 → 照常导入，第一次打开时自动升级（不再要求「包与程序同版本」）；
+- 同 major 更高 minor → 照常导入，打开时兼容使用、不回写版本。
+
 ## 删除一本书（回收站）
 
 删除只清本机，云端留一份“最新同步”的快照，供回收站还原：
@@ -452,6 +487,8 @@ Token 统计卡只显示主模型；否则分别显示主模型 / 子模型 / �
 4. 删掉旧的 `narrchat_sync.db`。
 
 迁移只跑一次，完成后在 `migration_state.json` 里记 `done`。
+R2 的 `narrchat.db`（v21）与 `narrchat_sync.db`（v1）**保持旧编号**，只被这条一次性迁移读，
+不参与两段式版本规则。
 
 ## 调试页
 
@@ -463,12 +500,16 @@ SQLite 查看器，便于核对实际数据、版本镜像和同步状态。
 | 文件 | 作用 |
 | --- | --- |
 | `lib/database/db_schema.dart` | 五个库的 DDL **唯一来源** + 版本常量 |
-| `lib/database/db_open.dart` | 开库、读版本、表 / 列存在性检查 |
+| `lib/database/db_version.dart` | 两段式版本号：编码 / 解析 / 关系判断 / 展示文案 |
+| `lib/database/db_open.dart` | 开库、自管版本（建库 / 升级 / 兼容 / 拒绝）、读版本、表 / 列存在性检查 |
+| `lib/database/db_version_scan.dart` | 启动闸门扫描：`user_data` 各库版本 + 是否需要更新应用 |
+| `lib/screens/database_update_required_app.dart` | 数据 major 过新时的不可关闭「需要更新」界面 |
 | `lib/database/{library,mods,cache,sync}_store.dart` | 目录库 / Mod 库 / 缓存 / 同步状态 |
 | `lib/database/book_db.dart` | 单本书库，**唯一写入口**（`updated_at`、`is_using` 归一化、提示截断在这里收口） |
 | `lib/database/book_db_pool.dart` | 书库连接池 |
 | `lib/repositories/*.dart` | 上层门面：书 / 轮次 / 世界书 / Mod |
 | `lib/services/cloud_backup/backup_book_purge.dart` | 删书后的云端处理：保留最新一代 / 彻底删除（只认墓碑驱动） |
+| `lib/services/cloud_backup/backup_replace.dart` | 云端快照落盘：版本预检（major 更高拒绝）+ 原子替换 |
 | `lib/screens/book_recycle_bin_page.dart` | 书籍回收站：每本已删书一行，还原 / 彻底删除 |
 | `lib/services/app_stores.dart` | 组装根：解析路径 → 迁移 → 开库 |
 | `lib/services/app_repositories.dart` | 应用级仓库集合，Provider 从这里拿数据入口 |

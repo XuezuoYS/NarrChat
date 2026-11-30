@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../../database/db_open.dart';
+import '../../database/db_version.dart';
 import '../../database/sqflite_desktop.dart';
 import '../../database/sync_store.dart';
 import 'backup_book_purge.dart';
@@ -11,6 +13,7 @@ import 'backup_manifest.dart';
 import 'backup_metrics.dart';
 import 'backup_planner.dart';
 import 'backup_remote.dart';
+import 'backup_replace.dart';
 import 'backup_unit.dart';
 
 /// 冲突时用户对**单元**的选择（整份二选一）。
@@ -346,6 +349,14 @@ class BackupRunner {
               state.unresolved.add(plan);
             }
         }
+      } on DbVersionTooNewException catch (error) {
+        // 云端数据来自更新版本：立刻中止整轮，绝不半套替换本地库。
+        state.fatalError =
+            '云端备份来自更新版本的 NarrChat'
+            '（数据库 ${dbVersionText(error.dbVersion)}，'
+            '当前支持到 ${dbVersionText(error.appVersion)}），'
+            '已停止还原，请先更新应用再同步。';
+        return true;
       } on BackupManifestException catch (error) {
         // 清单存在但读不懂：立刻停止，绝不把它当空清单重新 bootstrap。
         state.fatalError = error.message;
@@ -506,7 +517,7 @@ class BackupRunner {
 
     final localPath = locator.localPathOf(unit);
     await context.beforeReplace?.call(unit);
-    await _replaceFile(localPath, bytes);
+    await replaceDatabaseFileWithBytes(path: localPath, bytes: bytes);
     await context.afterReplace?.call(unit);
 
     await store.putUnit(
@@ -520,18 +531,6 @@ class BackupRunner {
         lastSyncedAt: DateTime.now().toUtc(),
       ),
     );
-  }
-
-  /// 原子替换：先写 `.tmp` 再改名，避免半截文件把库写坏。
-  static Future<void> _replaceFile(String path, List<int> bytes) async {
-    final target = File(path);
-    await target.parent.create(recursive: true);
-    final tmp = File('$path.tmp');
-    await tmp.writeAsBytes(bytes, flush: true);
-    if (await target.exists()) {
-      await target.delete();
-    }
-    await tmp.rename(path);
   }
 
   /// 按 `keepVersions` 修剪旧快照（各库各算）。

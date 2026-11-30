@@ -30,18 +30,23 @@ enum UpdateDialogChoice {
 ///   悬浮通知提示；
 /// - 点遮罩 / 按 Esc 关闭返回 `null`（等同「以后再说」）。
 ///
+/// [allowSkip] 为 false 时隐藏「跳过此版本」：数据版本过新等**必须更新**的
+/// 场景不能让用户把唯一能救数据的版本跳过。
+///
 /// [openLink] 供测试注入替身；缺省用 [openExternalLink] 走真实浏览器。
 Future<UpdateDialogChoice?> showUpdateAvailableDialog(
   BuildContext context, {
   required GitHubRelease release,
   required String currentVersion,
   ExternalLinkOpener openLink = openExternalLink,
+  bool allowSkip = true,
 }) async {
   final choice = await showDialog<UpdateDialogChoice>(
     context: context,
     builder: (ctx) => _UpdateAvailableDialog(
       release: release,
       currentVersion: currentVersion,
+      allowSkip: allowSkip,
     ),
   );
   if (!context.mounted) return choice;
@@ -66,10 +71,14 @@ class _UpdateAvailableDialog extends StatelessWidget {
   const _UpdateAvailableDialog({
     required this.release,
     required this.currentVersion,
+    required this.allowSkip,
   });
 
   final GitHubRelease release;
   final String currentVersion;
+
+  /// 是否显示「跳过此版本」。
+  final bool allowSkip;
 
   void _copyLink(BuildContext context) {
     Clipboard.setData(ClipboardData(text: release.pageUrl));
@@ -146,12 +155,15 @@ class _UpdateAvailableDialog extends StatelessWidget {
                   Navigator.of(context).pop(UpdateDialogChoice.later),
               child: const Text('以后再说'),
             ),
-            TextButton(
-              key: const ValueKey('update_dialog_skip'),
-              onPressed: () =>
-                  Navigator.of(context).pop(UpdateDialogChoice.skipVersion),
-              child: const Text('跳过此版本'),
-            ),
+            // 必须更新的场景（数据版本过新）不给「跳过」：跳过等于把数据锁死。
+            if (allowSkip)
+              TextButton(
+                key: const ValueKey('update_dialog_skip'),
+                onPressed: () => Navigator.of(
+                  context,
+                ).pop(UpdateDialogChoice.skipVersion),
+                child: const Text('跳过此版本'),
+              ),
             // 辅操作：复制下载链接。
             TextButton(
               key: const ValueKey('update_dialog_copy'),

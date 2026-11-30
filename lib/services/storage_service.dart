@@ -3,10 +3,11 @@ import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-import '../database/db_open.dart';
+import '../config/app_config.dart';
 import '../database/db_schema.dart';
+import '../database/db_version.dart';
+import '../database/db_version_scan.dart';
 import '../database/migration/migration_paths.dart';
 import 'app_stores.dart';
 import 'image_store.dart';
@@ -84,6 +85,8 @@ class StorageImportResult {
     this.backupPath,
     this.restoredFiles = 0,
     this.suggestRestart = false,
+    this.needsAppUpdate = false,
+    this.downloadUrl,
   });
 
   final bool ok;
@@ -99,6 +102,14 @@ class StorageImportResult {
   /// 数据库文件被整体替换了，但内存里的 provider / 仓储仍持着旧状态
   /// （书列表、当前书、轮次都在内存里），重开一次应用最稳。
   final bool suggestRestart;
+
+  /// 失败原因是不是「包里的数据来自更新版本」。
+  ///
+  /// 界面据此给出「前往下载最新版」的入口，而不是干巴巴一句报错。
+  final bool needsAppUpdate;
+
+  /// 需要更新时给的下载页地址（`needsAppUpdate` 为 false 时是 null）。
+  final String? downloadUrl;
 }
 
 /// 旧版备份导出被拒绝（目前只有「目标目录就是备份所在目录」这一种）。
@@ -480,15 +491,6 @@ class LocalStorageService implements StorageService {
           message: '导出包格式版本不支持（包内 $format，当前 $archiveFormatVersion）。',
         );
       }
-      final schema = (manifest['schemaVersion'] as num?)?.toInt() ?? 0;
-      if (schema != userDataDbVersion) {
-        return StorageImportResult(
-          ok: false,
-          message: '导出包数据库版本不匹配（包内 $schema，当前 $userDataDbVersion）。'
-              '3.0 不做向下兼容，请使用同版本导出的包。',
-        );
-      }
-
       final incoming = Directory(p.join(staging.path, _archiveUserDataPath));
       if (!await incoming.exists()) {
         return const StorageImportResult(ok: false, message: '导出包里没有 user_data 目录。');
@@ -497,11 +499,30 @@ class LocalStorageService implements StorageService {
       if (!await libraryFile.exists()) {
         return const StorageImportResult(ok: false, message: '导出包里缺少书籍目录库。');
       }
-      final libraryVersion = await _readUserVersionOf(libraryFile.path);
-      if (libraryVersion != userDataDbVersion) {
+
+      // 版本兼容：包里的库只是更新版本的「更高 major」才拒绝——那种数据当前
+      // 程序读不懂，直接落地会把本地数据换成打不开的文件。旧版本（含旧编号）
+      // 一律接受，打开时自动升级。
+      final declared = (manifest['schemaVersion'] as num?)?.toInt() ?? 0;
+      final scan = await scanUserDataVersions(userDataDir: incoming.path);
+      final tooNew = <int>[
+        if (declared > 0 &&
+            relateDbVersion(dbVersion: declared, appVersion: userDataDbVersion) ==
+                DbVersionRelation.newerMajor)
+          declared,
+        for (final file in scan.newerMajorFiles) file.version,
+      ];
+      if (tooNew.isNotEmpty) {
+        final newest = tooNew.reduce((a, b) => a > b ? a : b);
         return StorageImportResult(
           ok: false,
-          message: '书籍目录库版本是 $libraryVersion，当前应用需要 $userDataDbVersion。',
+          needsAppUpdate: true,
+          downloadUrl: AppConfig.githubReleasesUrl,
+          message:
+              '导出包来自更新版本的 NarrChat'
+              '（数据版本 ${dbVersionText(newest)}，'
+              '当前程序支持到 ${dbVersionText(userDataDbVersion)}），'
+              '请先更新应用再导入。下载页：${AppConfig.githubReleasesUrl}',
         );
       }
 
@@ -531,19 +552,6 @@ class LocalStorageService implements StorageService {
           // 临时目录删不掉不影响导入结论。
         }
       }
-    }
-  }
-
-  /// 读一个库文件的 `user_version`（只读打开，不改动文件）。
-  Future<int> _readUserVersionOf(String path) async {
-    final db = await databaseFactory.openDatabase(
-      path,
-      options: OpenDatabaseOptions(readOnly: true, singleInstance: false),
-    );
-    try {
-      return await readUserVersion(db);
-    } finally {
-      await db.close();
     }
   }
 

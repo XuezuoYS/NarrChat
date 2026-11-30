@@ -48,6 +48,9 @@ class AppConfig {
   /// GitHub 开源仓库地址（设置页「关于」页的 GitHub 徽章入口）。
   static const String githubRepoUrl = 'https://github.com/XuezuoYS/NarrChat';
 
+  /// GitHub 发布页：下载最新版本（更新引导、数据版本过新时的「前往下载」）。
+  static String get githubReleasesUrl => '$githubRepoUrl/releases';
+
   /// 温度可调范围（官方：0 ~ 2，默认 1）。
   static const double minTemperature = 0.0;
   static const double maxTemperature = 2.0;

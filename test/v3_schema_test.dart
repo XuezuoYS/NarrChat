@@ -6,6 +6,7 @@ import 'package:narrchat/database/book_store.dart';
 import 'package:narrchat/database/cache_store.dart';
 import 'package:narrchat/database/db_open.dart';
 import 'package:narrchat/database/db_schema.dart';
+import 'package:narrchat/database/db_version.dart';
 import 'package:narrchat/database/library_store.dart';
 import 'package:narrchat/database/mods_store.dart';
 import 'package:narrchat/database/sync_store.dart';
@@ -132,13 +133,14 @@ void main() {
       await old.close();
     }
 
-    test('建库：表齐全 / user_version 27 / meta 单行 / 目录读写与墓碑过滤', () async {
+    test('建库：表齐全 / user_version 3.5（30005） / meta 单行 / 目录读写与墓碑过滤', () async {
       final path = newTempPath('v3_library_', 'narrchat_library.db');
       final store = LibraryDb(pathOverride: path);
 
       expect(await store.masterUuid(), isNotEmpty);
       expect(await store.databaseVersion(), userDataDbVersion);
-      expect(userDataDbVersion, 27);
+      expect(userDataDbVersion, 30005);
+      expect(DbVersion.tryParse(userDataDbVersion)!.label, '3.5');
 
       await store.putBook(const LibraryBookRow(bookUuid: 'b1', title: '甲'));
       await store.putBook(const LibraryBookRow(bookUuid: 'b2', title: '乙'));
@@ -438,13 +440,42 @@ void main() {
       await freshStore.close();
     });
 
-    test('库版本高于应用 → 拒绝打开（明确报错，不静默降级）', () async {
-      final path = newTempPath('v3_mods_newer_', 'narrchat_mods.db');
-      await createV25ModsDb(path, userVersion: 99);
+    test('库版本同 major 更高 minor：直接兼容使用，不回写版本号', () async {
+      final path = newTempPath('v3_mods_compat_', 'narrchat_mods.db');
+      await createV25ModsDb(path, userVersion: 30006);
 
       final store = ModsDb(pathOverride: path, masterUuidOverride: 'm');
-      await expectLater(store.masterUuid(), throwsA(isA<DbIntegrityException>()));
+      expect(await store.masterUuid(), 'master-old', reason: '更高 minor 照常可读');
       await store.close();
+
+      final raw = await databaseFactory.openDatabase(
+        path,
+        options: OpenDatabaseOptions(readOnly: true, singleInstance: false),
+      );
+      expect(await readUserVersion(raw), 30006, reason: '绝不把版本写低');
+      final meta = (await raw.query('meta')).single;
+      expect(meta['database_version'], 25, reason: '版本镜像也不回写');
+      await raw.close();
+    });
+
+    test('库版本 major 更高：拒绝打开（明确报错，不静默降级）', () async {
+      final path = newTempPath('v3_mods_newer_', 'narrchat_mods.db');
+      await createV25ModsDb(path, userVersion: 40005);
+
+      final store = ModsDb(pathOverride: path, masterUuidOverride: 'm');
+      await expectLater(
+        store.masterUuid(),
+        throwsA(isA<DbVersionTooNewException>()),
+      );
+      await store.close();
+
+      // 拒绝后文件保持原样：版本没被写低，数据也没动。
+      final raw = await databaseFactory.openDatabase(
+        path,
+        options: OpenDatabaseOptions(readOnly: true, singleInstance: false),
+      );
+      expect(await readUserVersion(raw), 40005);
+      await raw.close();
     });
   });
 
@@ -1201,8 +1232,9 @@ void main() {
       await cache.close();
     });
 
-    test('版本 2：book_index 带封面列，写入 / 读出 / 清空都正确', () async {
-      expect(localCacheDbVersion, 2);
+    test('版本 3.1：book_index 带封面列，写入 / 读出 / 清空都正确', () async {
+      expect(localCacheDbVersion, 30001);
+      expect(DbVersion.tryParse(localCacheDbVersion)!.label, '3.1');
       final path = newTempPath('v3_cache_cover_', 'library_cache.db');
       final cache = CacheDb(pathOverride: path);
 

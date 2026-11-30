@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:narrchat/database/book_db.dart';
+import 'package:narrchat/database/db_open.dart';
 import 'package:narrchat/database/library_store.dart';
 import 'package:narrchat/database/mods_store.dart';
 import 'package:narrchat/database/sync_store.dart';
@@ -783,6 +784,96 @@ void main() {
       await runner().run(context: context0);
 
       expect(order, ['structural', 'books']);
+    });
+  });
+
+  group('快照版本预检', () {
+    /// 造一份「另一台设备写的」书库字节，可指定 `user_version`。
+    Future<List<int>> remoteBookBytes({
+      required String title,
+      required String narrative,
+      required int version,
+    }) async {
+      final dir = newTempDir('backup_remote_ver_');
+      final path = p.join(dir, 'narrbook_b1.db');
+      final db = await BookDb.create(
+        meta: bookMeta('b1', title: title),
+        pathOverride: path,
+      );
+      await db.rounds.insert(gen('g9', 1, narrative: narrative));
+      await db.close();
+      final raw = await databaseFactory.openDatabase(
+        path,
+        options: OpenDatabaseOptions(singleInstance: false),
+      );
+      await raw.execute('PRAGMA user_version = $version');
+      await raw.close();
+      return File(path).readAsBytes();
+    }
+
+    Future<void> putRemoteGen2(List<int> bytes, String digest) async {
+      remote.put('narrbook_b1_shot-g2.db', bytes);
+      remote.put(
+        'manifest_narrbook_b1.json',
+        BackupManifest.build(
+          unit: BackupUnit.book('b1'),
+          generation: 2,
+          digest: digest,
+          deviceId: 'dev-2',
+        ).encode(),
+      );
+    }
+
+    test('云端快照 major 更高：整轮中止，本地文件与同步基线都不动', () async {
+      await seed();
+      await runner().run(context: context());
+      final localBefore = await File(bookPath('b1')).readAsBytes();
+      final baseBefore = (await store.unit('book:b1'))!.generation;
+
+      final dir = newTempDir('backup_remote_major_');
+      final bytes = await remoteBookBytes(
+        title: '新版本写的书',
+        narrative: '新版本正文',
+        version: 40005,
+      );
+      // 摘要按内容算，与本地不同 → 规划成 pull。
+      final snapshotPath = p.join(dir, 'digest_source.db');
+      await File(snapshotPath).writeAsBytes(bytes, flush: true);
+      await putRemoteGen2(bytes, await digestOfPath(snapshotPath));
+
+      final report = await runner().run(context: context());
+
+      expect(report.fatalError, isNotNull);
+      expect(report.fatalError, contains('请先更新应用'));
+      expect(report.pulled, 0);
+      expect(await File(bookPath('b1')).readAsBytes(), localBefore);
+      expect((await store.unit('book:b1'))!.generation, baseBefore);
+    });
+
+    test('云端快照同 major 更高 minor：照常落盘，版本号不被写低', () async {
+      await seed();
+      await runner().run(context: context());
+
+      final dir = newTempDir('backup_remote_minor_');
+      final bytes = await remoteBookBytes(
+        title: '新版本写的书',
+        narrative: '新版本正文',
+        version: 30006,
+      );
+      final snapshotPath = p.join(dir, 'digest_source.db');
+      await File(snapshotPath).writeAsBytes(bytes, flush: true);
+      await putRemoteGen2(bytes, await digestOfPath(snapshotPath));
+
+      final report = await runner().run(context: context());
+
+      expect(report.fatalError, isNull);
+      expect(report.pulled, 1);
+      expect(File(bookPath('b1')).existsSync(), isTrue);
+      expect(
+        await readUserVersionOfFile(bookPath('b1')),
+        30006,
+        reason: '兼容模式下不写版本号',
+      );
     });
   });
 }

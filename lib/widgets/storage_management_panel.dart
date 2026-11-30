@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
@@ -7,6 +8,7 @@ import '../models/app_notice.dart';
 import '../screens/image_gallery_page.dart';
 import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/external_link.dart';
 import '../utils/formats.dart';
 import 'app_notice_overlay.dart';
 import 'settings/settings_kit.dart';
@@ -221,7 +223,48 @@ class _StorageManagementPanelState extends State<StorageManagementPanel> {
       if (mounted) _reload();
       return;
     }
+    if (result.needsAppUpdate) {
+      await _showUpdateRequired(result);
+      return;
+    }
     _snack(result.message, kind: NoticeKind.error);
+  }
+
+  /// 导出包来自更新版本：给一条明确的「去下载」路径，别让用户卡在报错上。
+  Future<void> _showUpdateRequired(StorageImportResult result) async {
+    final notices = context.notices;
+    final choice = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('需要更新应用'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(child: Text(result.message)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('知道了'),
+          ),
+          FilledButton(
+            key: const ValueKey('storage_import_open_download'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('前往下载最新版'),
+          ),
+        ],
+      ),
+    );
+    if (choice != true || !mounted) return;
+    final url = result.downloadUrl;
+    final uri = url == null || url.isEmpty ? null : Uri.tryParse(url);
+    final opened = uri != null && await openExternalLink(uri);
+    if (opened || !mounted) return;
+    // 系统没接住链接：退化为复制，别让用户空手而归。
+    if (url != null && url.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: url));
+    }
+    if (!mounted) return;
+    notices.warning('无法打开浏览器，下载链接已复制');
   }
 
   /// 导入成功后的收尾提示：备份位置 + 是否需要重启。

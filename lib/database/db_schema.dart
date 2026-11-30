@@ -14,23 +14,41 @@ library;
 
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-/// `user_data/` 下四个库（library / mods / 每本书）**共用的 schema 版本**。
+import 'db_version.dart';
+
+/// `user_data/` 下各库（library / mods / 每本书）**共用的 schema 版本**。
 ///
-/// 3.0 是软件大版本号，数据库版本继续沿用旧编号，从 22 起算。
-/// 23：library 增加删除时的轮号（回收站展示用）。
-/// 24：书库 `book_meta` 增加 `book_cover_img`（书籍自定义封面）。
-/// 25：`round_stack` 增加非创作步子模型（subagent）统计四列。
-/// 26：`mods` 增加最高优先约束 / 设定 / 文笔三列（v3 提示词的 Mod 七通道）。
-/// 27：书库新增 `bookmarks`（用户给某一代加的书签）。
-const int userDataDbVersion = 27;
+/// 两段式：`major * 10000 + minor`（规则见 `db_version.dart`）。旧编号 22~27
+/// 属于 3.x，依次对应 3.0~3.5，所以现在声明为 **3.5 = 30005**。
+///
+/// 3.0：R3 拆库（旧编号 22，迁移链起点）。
+/// 3.1：library 增加删除时的轮号（回收站展示用）。
+/// 3.2：书库 `book_meta` 增加 `book_cover_img`（书籍自定义封面）。
+/// 3.3：`round_stack` 增加非创作步子模型（subagent）统计四列。
+/// 3.4：`mods` 增加最高优先约束 / 设定 / 文笔三列（v3 提示词的 Mod 七通道）。
+/// 3.5：书库新增 `bookmarks`（用户给某一代加的书签）。
+const int userDataDbVersion = 3 * kDbVersionMinorBase + 5;
+
+/// 迁移门槛：历史版本号换成新编码，条件一律用编码值比较。
+///
+/// 旧编号（22~27）都小于 10000，天然落在所有门槛之前，所以历史库升级时
+/// 仍会按序命中每一个分支（各分支自身幂等，重复执行安全）。
+///
+/// 3.4（Mod 库补三个提示词列）没有门槛分支：那里用「表存在 + 逐列查
+/// `table_info`」补齐，版本被回退过的库也能自愈。
+const int schemaV31 = 3 * kDbVersionMinorBase + 1; // 旧 23
+const int schemaV32 = 3 * kDbVersionMinorBase + 2; // 旧 24
+const int schemaV33 = 3 * kDbVersionMinorBase + 3; // 旧 25
+const int schemaV35 = 3 * kDbVersionMinorBase + 5; // 旧 27
 
 /// 本地缓存库 `library_cache.db` 的 schema 版本（本地库单独管理）。
 ///
-/// 2：`book_index` 增加 `book_cover_img`（书籍自定义封面，供首页列表显示）。
-const int localCacheDbVersion = 2;
+/// 3.0：建库。
+/// 3.1：`book_index` 增加 `book_cover_img`（书籍自定义封面，供首页列表显示）。
+const int localCacheDbVersion = 3 * kDbVersionMinorBase + 1;
 
 /// 本地云备份库 `sync.db` 的 schema 版本（本地库单独管理）。
-const int localSyncDbVersion = 1;
+const int localSyncDbVersion = 3 * kDbVersionMinorBase;
 
 // ---------------------------------------------------------------------------
 // narrchat_library.db
@@ -39,7 +57,7 @@ const int localSyncDbVersion = 1;
 /// 书籍目录库：只有目录与墓碑，不存内容。
 ///
 /// 列表页读 `library_cache.db`，不打开本库做全量查询。
-Future<void> createLibrarySchema(Database db) async {
+Future<void> createLibrarySchema(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS meta (
       master_uuid      TEXT PRIMARY KEY,
@@ -71,7 +89,7 @@ Future<void> createLibrarySchema(Database db) async {
 /// **追加在末尾**：老库是用 `ALTER TABLE ... ADD COLUMN` 补的，只能落在表尾，
 /// 新装库照同一位置写，升级库与新装库的物理列序因此完全一致（所有读写都按
 /// 列名取，不依赖顺序，这里只为快照对比与调试时看着整齐）。
-Future<void> createModsSchema(Database db) async {
+Future<void> createModsSchema(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS meta (
       master_uuid      TEXT PRIMARY KEY,
@@ -104,7 +122,7 @@ Future<void> createModsSchema(Database db) async {
 /// 单本书库：这本书的**唯一信源**。
 ///
 /// 所有 `book_uuid` 列都不存在——库文件本身就是书的边界。
-Future<void> createBookSchema(Database db) async {
+Future<void> createBookSchema(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS book_meta (
       master_uuid            TEXT NOT NULL,
@@ -160,7 +178,7 @@ Future<void> createBookSchema(Database db) async {
 ///   不可达行靠「父查不到 → 不可达 → 清理」规则处理；
 /// - `subagent_*`（v25）：非创作步（第二步状态维护）子模型的名称 / 输入 / 输出 /
 ///   缓存命中输入统计；四列全 NULL = 未启用子模型。
-Future<void> _createRoundStackTable(Database db) async {
+Future<void> _createRoundStackTable(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS round_stack (
       uuid               TEXT PRIMARY KEY,
@@ -207,7 +225,7 @@ Future<void> _createRoundStackTable(Database db) async {
 /// - 分支链首代的 `father_uuid = NULL`；父级信息记在 `father_row` /
 ///   `father_branch` / `father_row_shot` 上，父行被删也不影响分支本身。
 /// - `branch_working` 是本机会话状态：不进同步摘要、切换分支不触发云备份。
-Future<void> _createBranchesTable(Database db) async {
+Future<void> _createBranchesTable(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS branches (
       branch_uuid      TEXT PRIMARY KEY,
@@ -235,7 +253,7 @@ Future<void> _createBranchesTable(Database db) async {
 /// - `description` 是用户备注，可为空串。
 ///
 /// **公开**给 `BookDb._upgradeSchema` 复用：老书在首次打开时补建同一张表。
-Future<void> createBookmarksTable(Database db) async {
+Future<void> createBookmarksTable(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS bookmarks (
       uuid        TEXT PRIMARY KEY,
@@ -253,7 +271,7 @@ Future<void> createBookmarksTable(Database db) async {
 ///
 /// 存在意义只有一个——列表 / 搜索 / 高度缓存这类跨书高频操作不必打开 N 个书库。
 /// 任何情况下都不得把这里的值当信源写回书库。
-Future<void> createCacheSchema(Database db) async {
+Future<void> createCacheSchema(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS book_index (
       book_uuid    TEXT PRIMARY KEY,
@@ -307,7 +325,7 @@ Future<void> createCacheSchema(Database db) async {
 // ---------------------------------------------------------------------------
 
 /// 本地云备份库：本机状态 + 每个同步单元的共基。丢了只会导致下次全量比对。
-Future<void> createSyncSchema(Database db) async {
+Future<void> createSyncSchema(DatabaseExecutor db) async {
   await db.execute('''
     CREATE TABLE IF NOT EXISTS sync_state (
       id           INTEGER PRIMARY KEY CHECK (id = 1),

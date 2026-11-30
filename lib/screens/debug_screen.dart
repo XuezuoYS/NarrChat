@@ -68,7 +68,7 @@ class DebugScreen extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('3.0 起数据分成多个库文件，各自带版本号：'),
+                const Text('3.0 起数据分成多个库文件，各自带版本号（新格式为 major.minor）：'),
                 const SizedBox(height: 10),
                 if (existing.isEmpty)
                   const Text('还没有任何库文件。', style: TextStyle(fontSize: 12))
@@ -77,8 +77,8 @@ class DebugScreen extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text(
-                        '${db.label}：${db.actualVersion}'
-                        '${db.versionMatches ? '' : '（期望 ${db.expectedVersion}）'}',
+                        '${db.label}：${db.actualVersionText}'
+                        '${db.versionMatches ? '' : '（期望 ${db.expectedVersionText}）'}',
                         style: const TextStyle(fontSize: 12),
                       ),
                     ),

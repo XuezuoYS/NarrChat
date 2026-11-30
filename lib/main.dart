@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'database/db_version_scan.dart';
 import 'providers/ai_settings_provider.dart';
 import 'providers/book_provider.dart';
 import 'providers/bookmark_provider.dart';
@@ -19,6 +20,7 @@ import 'providers/round_provider.dart';
 import 'providers/sidebar_provider.dart';
 import 'providers/ui_settings_provider.dart';
 import 'providers/world_book_provider.dart';
+import 'screens/database_update_required_app.dart';
 import 'screens/home_screen.dart';
 import 'screens/sync_conflict_page.dart';
 import 'services/app_repositories.dart';
@@ -54,6 +56,13 @@ Future<void> main() async {
   }
   // Windows 11：修复 Win+V 剪贴板历史粘贴（引擎下发的畸形 Ctrl+V 序列）。
   WindowsPasteFix.instance.inject();
+  // 版本闸门：数据的 major 比程序新时**先不碰任何数据库**，直接进「需要更新」界面。
+  // 必须早于迁移与开库：旧程序一打开就会把新库的版本号写低（数据从此坏掉）。
+  final versionBlock = await probeDatabaseVersionBlock();
+  if (versionBlock != null) {
+    runApp(DatabaseUpdateRequiredApp(block: versionBlock));
+    return;
+  }
   // 打开存储：解析路径 → 跑 R2→R3 迁移（首次启动）→ 打开各库 → 组装仓储。
   // 迁移会把旧的 narrchat.db 改名成 .r2.bak，所以必须**早于**任何数据访问。
   // 失败不阻塞启动（后续请求会重试并暴露错误），但应用会以空数据进入。

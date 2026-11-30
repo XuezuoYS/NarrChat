@@ -250,6 +250,8 @@ class CacheDb implements CacheStore {
     final db = await openAppDatabase(
       path: path,
       version: localCacheDbVersion,
+      // 缓存是纯派生数据：版本比程序新也直接删库重建，不升级成用户可见故障。
+      rebuildIfTooNew: true,
       onCreate: createCacheSchema,
       onUpgrade: (db, oldVersion, newVersion) async {
         // 缓存库是纯派生数据：升级即整体重建，不写逐版本迁移。
