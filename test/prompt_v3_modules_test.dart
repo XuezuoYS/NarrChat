@@ -212,6 +212,30 @@ void main() {
       expect(full, isNot(contains(CharacterStateMerge.deleteMarker)));
       expect(full, contains('按全量重写处理：重要角色须保留'));
     });
+
+    test('角色状态：增量按角色取舍，写出的角色必须完整、具体，禁止占位字样', () {
+      final delta = sectionsOf(requestOf())['accord']!;
+      // 「增量」只用在角色身上：不是「只写变化的属性」。
+      expect(delta, contains('**按角色**取舍'));
+      expect(delta, contains('整块替换'));
+      expect(delta, contains('每一项都写出**具体取值**'));
+      expect(delta, contains('即使本轮毫无变化，也须把全部属性项按当前取值照实写全'));
+      // 上下文里只有上一轮的完整状态可查，本轮必须自包含。
+      expect(delta, contains('只有**上一轮**那一份'));
+      // 点名的禁止写法：这几个词是反面清单，必须真的写进提示词。
+      expect(delta, contains('不得用「不变」「同上」'));
+      expect(delta, contains('不得出现「无新增」'));
+      expect(
+        PromptV3Sections.characterStateCompleteness,
+        contains('即使本轮毫无变化也照实写全'),
+      );
+
+      final full = sectionsOf(
+        requestOf(fullCharacterStateRewrite: true),
+      )['accord']!;
+      expect(full, contains('没变化的属性项按上一轮取值**原值写出**'));
+      expect(full, contains('不得用「不变」「同上」'));
+    });
   });
 
   group('extra（唯一带程序标题的 Mod 注入位）', () {

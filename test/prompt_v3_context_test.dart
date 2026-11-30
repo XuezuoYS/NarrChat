@@ -165,6 +165,8 @@ void main() {
     test('Chat 角色状态提醒随「每轮全量重写」切换', () {
       final delta = PromptV3Context.roundContract(PromptMode.chat);
       expect(delta, contains('只写本轮出场（或需要删除）的角色'));
+      expect(delta, contains('写出的角色须写全其类别格式的全部属性项与具体取值'));
+      expect(delta, contains('不得写「不变」「同上」'));
       expect(delta, isNot(contains('全量重写')));
 
       final full = PromptV3Context.roundContract(
@@ -354,6 +356,8 @@ void main() {
     test('正文回合角色状态提醒随「每轮全量重写」切换', () {
       final delta = promptInterface.stageStory(const AgentStageRequest());
       expect(delta, contains('只写本轮出场（或需要删除）的角色'));
+      expect(delta, contains('写出的角色须写全其类别格式的全部属性项与具体取值'));
+      expect(delta, contains('不得写「不变」「同上」'));
       expect(delta, isNot(contains('全量重写')));
 
       final full = promptInterface.stageStory(
