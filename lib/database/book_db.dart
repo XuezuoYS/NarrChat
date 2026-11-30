@@ -12,6 +12,7 @@ import '../utils/timestamp_format.dart';
 import 'book_store.dart';
 import 'db_open.dart';
 import 'db_schema.dart';
+import 'db_write.dart';
 
 /// 单本书库（`user_data/books/narrbook_<book_uuid>.db`）的 SQLite 实现。
 ///
@@ -408,15 +409,15 @@ class _RoundStoreImpl implements RoundStore {
   Future<void> importAll(List<RoundGeneration> rows) async {
     if (rows.isEmpty) return;
     await _db.transaction((txn) async {
-      final batch = txn.batch();
       for (final row in rows) {
-        batch.insert(
+        // 同一事务里逐行只写已知列：重复导入不丢更高 minor 版本追加的列。
+        await upsertKnownColumns(
+          txn,
           'round_stack',
           BookDb._clampRowMessage(row.toRow()),
-          conflictAlgorithm: ConflictAlgorithm.replace,
+          keyColumns: const ['uuid'],
         );
       }
-      await batch.commit(noResult: true);
       await BookDb.touch(txn);
     });
   }
@@ -650,10 +651,11 @@ class _BranchStoreImpl implements BranchStore {
       throw ArgumentError('默认分支不记 branches 表');
     }
     await _db.transaction((txn) async {
-      await txn.insert(
+      await upsertKnownColumns(
+        txn,
         'branches',
         branch.toRow(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
+        keyColumns: const ['branch_uuid'],
       );
       await BookDb.touch(txn);
     });
@@ -715,10 +717,11 @@ class _WorldBookStoreImpl implements WorldBookStore {
       throw ArgumentError('世界书条目需要非空 uuid');
     }
     await _db.transaction((txn) async {
-      await txn.insert(
+      await upsertKnownColumns(
+        txn,
         'world_book_entries',
         row.toRow(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
+        keyColumns: const ['uuid'],
       );
       await BookDb.touch(txn);
     });
@@ -740,15 +743,15 @@ class _WorldBookStoreImpl implements WorldBookStore {
   Future<void> replaceAll(List<WorldBookRow> rows) async {
     await _db.transaction((txn) async {
       await txn.delete('world_book_entries');
-      final batch = txn.batch();
       for (final row in rows) {
-        batch.insert(
+        // 先清后写：这里逐行只写已知列，重复 uuid 仍是「后者覆盖前者」的语义。
+        await upsertKnownColumns(
+          txn,
           'world_book_entries',
           row.toRow(),
-          conflictAlgorithm: ConflictAlgorithm.replace,
+          keyColumns: const ['uuid'],
         );
       }
-      await batch.commit(noResult: true);
       await BookDb.touch(txn);
     });
   }

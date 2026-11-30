@@ -5,6 +5,7 @@ import '../utils/image_path_utils.dart';
 import '../utils/timestamp_format.dart';
 import 'db_open.dart';
 import 'db_schema.dart';
+import 'db_write.dart';
 
 /// `book_index` 的一行：一本书在列表页需要的全部字段。
 ///
@@ -293,10 +294,11 @@ class CacheDb implements CacheStore {
   @override
   Future<void> putIndex(BookIndexRow row) async {
     final db = await _database;
-    await db.insert(
+    await upsertKnownColumns(
+      db,
       'book_index',
       row.toRow(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      keyColumns: const ['book_uuid'],
     );
   }
 
@@ -316,10 +318,11 @@ class CacheDb implements CacheStore {
     await db.transaction((txn) async {
       await txn.delete('book_index');
       for (final row in rows) {
-        await txn.insert(
+        await upsertKnownColumns(
+          txn,
           'book_index',
           row.toRow(),
-          conflictAlgorithm: ConflictAlgorithm.replace,
+          keyColumns: const ['book_uuid'],
         );
       }
     });
@@ -347,10 +350,11 @@ class CacheDb implements CacheStore {
         whereArgs: [bookUuid],
       );
       for (final row in refs) {
-        await txn.insert(
+        await upsertKnownColumns(
+          txn,
           'image_refs',
           {...row.toRow(), 'book_uuid': bookUuid},
-          conflictAlgorithm: ConflictAlgorithm.replace,
+          keyColumns: const ['image_path', 'book_uuid'],
         );
       }
     });
@@ -396,22 +400,26 @@ class CacheDb implements CacheStore {
     final db = await _database;
     final now = nowTimestamp();
     await db.transaction((txn) async {
-      final batch = txn.batch();
-      heights.forEach((key, height) {
-        batch.insert(
+      for (final entry in heights.entries) {
+        await upsertKnownColumns(
+          txn,
           'chat_heights',
           {
             'book_uuid': bookUuid,
-            'item_key': key,
+            'item_key': entry.key,
             'width_bucket': widthBucket,
             'type_scale_bucket': typeScaleBucket,
-            'height': height,
+            'height': entry.value,
             'updated_at': now,
           },
-          conflictAlgorithm: ConflictAlgorithm.replace,
+          keyColumns: const [
+            'book_uuid',
+            'item_key',
+            'width_bucket',
+            'type_scale_bucket',
+          ],
         );
-      });
-      await batch.commit(noResult: true);
+      }
     });
   }
 

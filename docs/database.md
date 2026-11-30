@@ -44,9 +44,10 @@ R3 随 v3.0 做破坏性更新，升级后的结构不能交给 1.x / 2.x 使用
   靠每次打开幂等 ensure 补齐」的老路——历史上的 27 就是这么把 3.1.0 关在门外的。
 - **minor 变更的红线**（老程序会照常读写这份库）：
   - 新列必须可空或有默认值；不要改既有列的类型 / 约束 / 语义 / 值域，也不要加会拦住老写入的触发器；
-  - **尽量避免整行覆盖式写入**（`ConflictAlgorithm.replace` 一把梭，或只用部分列 replace）：
-    老程序这么写会把新列冲成默认值。新写入优先 `INSERT ... ON CONFLICT DO UPDATE` 只更新
-    自己认识的列；现有那批 `replace` 写入算历史债，改到哪清到哪；
+  - **别再整行覆盖式写入**（`ConflictAlgorithm.replace` 一把梭，或只用部分列 replace）：
+    老程序这么写会把新列冲成默认值。R3 各 store 的写入统一走
+    `lib/database/db_write.dart` 的 `upsertKnownColumns`：按唯一键先更新、没中再插入，
+    只碰给出的列。只有 R2 一次性迁移往「迁完就删」的旧版同步库里搬行时才保留 REPLACE；
   - 新列只放「丢了也不伤数据」的展示 / 派生信息，别当唯一信源。
 - 索引按实际查询在 DDL 中建设和调整，本文不逐项列索引。
 - 下文是结构和行为指南；具体 DDL 的唯一来源是 `lib/database/db_schema.dart`。
@@ -502,6 +503,7 @@ SQLite 查看器，便于核对实际数据、版本镜像和同步状态。
 | `lib/database/db_schema.dart` | 五个库的 DDL **唯一来源** + 版本常量 |
 | `lib/database/db_version.dart` | 两段式版本号：编码 / 解析 / 关系判断 / 展示文案 |
 | `lib/database/db_open.dart` | 开库、自管版本（建库 / 升级 / 兼容 / 拒绝）、读版本、表 / 列存在性检查 |
+| `lib/database/db_write.dart` | 统一写入：按唯一键「先更新、没中再插入」，只写给出的列（避免整行覆写） |
 | `lib/database/db_version_scan.dart` | 启动闸门扫描：`user_data` 各库版本 + 是否需要更新应用 |
 | `lib/screens/database_update_required_app.dart` | 数据 major 过新时的不可关闭「需要更新」界面 |
 | `lib/database/{library,mods,cache,sync}_store.dart` | 目录库 / Mod 库 / 缓存 / 同步状态 |

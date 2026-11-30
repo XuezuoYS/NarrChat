@@ -5,6 +5,7 @@ import '../utils/timestamp_format.dart';
 import '../utils/uuid_utils.dart';
 import 'db_open.dart';
 import 'db_schema.dart';
+import 'db_write.dart';
 
 /// `library.books` 的一行：只有目录信息与墓碑，不含内容。
 class LibraryBookRow {
@@ -166,10 +167,12 @@ class LibraryDb implements LibraryStore {
   @override
   Future<void> putBook(LibraryBookRow row) async {
     final db = await _database;
-    await db.insert(
+    // 只写目录已知列：不用整行 replace，避免把更高 minor 版本追加的列冲回默认值。
+    await upsertKnownColumns(
+      db,
       'books',
       row.toRow(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      keyColumns: const ['book_uuid'],
     );
   }
 

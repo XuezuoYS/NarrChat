@@ -6,6 +6,7 @@ import '../utils/timestamp_format.dart';
 import '../utils/uuid_utils.dart';
 import 'db_open.dart';
 import 'db_schema.dart';
+import 'db_write.dart';
 
 /// Mod 库（`user_data/narrchat_mods.db`）。
 ///
@@ -128,10 +129,12 @@ class ModsDb implements ModsStore {
   /// 迁移时写入 `master_uuid`（复用 library 的值）。
   Future<void> putMasterUuid(String masterUuid) async {
     final db = await _database;
-    await db.insert('meta', {
-      'master_uuid': masterUuid,
-      'database_version': userDataDbVersion,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await upsertKnownColumns(
+      db,
+      'meta',
+      {'master_uuid': masterUuid, 'database_version': userDataDbVersion},
+      keyColumns: const ['master_uuid'],
+    );
   }
 
   @override
@@ -177,7 +180,7 @@ class ModsDb implements ModsStore {
       ..['updated_at'] = mod.updatedAt == null
           ? now
           : formatTimestamp(mod.updatedAt!);
-    await db.insert('mods', row, conflictAlgorithm: ConflictAlgorithm.replace);
+    await upsertKnownColumns(db, 'mods', row, keyColumns: const ['mod_uuid']);
   }
 
   @override
@@ -230,10 +233,12 @@ class ModsDb implements ModsStore {
     final db = await _database;
     await db.transaction((txn) async {
       for (final row in normalized) {
-        await txn.insert(
+        // 逐 Mod 合并也只写已知列：云端快照里没有的新列要原样留着。
+        await upsertKnownColumns(
+          txn,
           'mods',
           row,
-          conflictAlgorithm: ConflictAlgorithm.replace,
+          keyColumns: const ['mod_uuid'],
         );
       }
     });

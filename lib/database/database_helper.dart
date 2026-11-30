@@ -638,6 +638,8 @@ class DatabaseHelper {
     final local = await LocalSyncDb.instance.database;
     for (final t in tables) {
       for (final row in rowsByTable[t]!) {
+        // 这里是「一次性搬进旧版同步库」的整行复制：目标库迁完就被 r2_to_v3 删掉，
+        // 不存在更高 minor 版本读它，所以保留 REPLACE 语义（同键去重）即可。
         await local.insert(t, row, conflictAlgorithm: ConflictAlgorithm.replace);
       }
       await db.execute('DROP TABLE IF EXISTS $t');

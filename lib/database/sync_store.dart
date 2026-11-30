@@ -4,6 +4,7 @@ import '../services/app_paths.dart';
 import '../utils/timestamp_format.dart';
 import 'db_open.dart';
 import 'db_schema.dart';
+import 'db_write.dart';
 
 /// 同步单元的类别。
 ///
@@ -209,10 +210,11 @@ class SyncDb implements SyncStore {
   @override
   Future<void> writeState(SyncStateRow state) async {
     final db = await _database;
-    await db.insert(
+    await upsertKnownColumns(
+      db,
       'sync_state',
       state.toRow(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      keyColumns: const ['id'],
     );
   }
 
@@ -239,10 +241,11 @@ class SyncDb implements SyncStore {
   @override
   Future<void> putUnit(SyncUnitRow row) async {
     final db = await _database;
-    await db.insert(
+    await upsertKnownColumns(
+      db,
       'sync_unit',
       row.toRow(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      keyColumns: const ['unit_key'],
     );
   }
 
