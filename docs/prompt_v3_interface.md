@@ -255,7 +255,7 @@ const PromptInterface promptInterface = PromptV3();
 | `test/prompt_interface_test.dart` | 绑定实现；模块顺序与空行；标题层级（must / must- 无标题、`extra` 有程序标题、结构标题不出现 `##`）；空块即删；多行保留；模式契约差异；**文风口径四处落点**；Mod 注入位（除 `extra` 外不标标题）与七个注入段的落点；工具路由与替身；`user()` / `stage*()` 与 system 的衔接；请求对象 |
 | `test/prompt_v3_modules_test.dart` | 逐模块断言：`systemSections()` 的名字与顺序；`mustReverse` 是 must 全部块（段1 + Mod 段）的逆序；`toolNames` 驱动的简要工具指南（有 / 无工具、Chat / Agent 两种组合） |
 | `test/prompt_v3_context_test.dart` | 上下文拼装：user 消息成分的顺序与 `---` 分隔、每类空成分的删除、两种模式的本轮输出契约、四份回合指令与维护回合的补充清单 |
-| `test/prompt_english_test.dart` | **英文模式**：system / user / 回合指令 / 工具描述与模型反馈无中文（协议记号除外）；预置 Mod 英文覆盖完整；用户 Mod 原样；工具顺序不变 |
+| `test/prompt_english_test.dart` | **英文模式**：system / user / 回合指令 / 工具描述与模型反馈的英文说明路径（不逐字比对，协议记号与直接字面量允许中文）；预置 Mod 结构完整；用户 Mod 原样；工具顺序不变 |
 | `test/prompt_placeholders_test.dart` | 内置文案的占位符约定（`{中文名}`、不写死取值）+ 记忆模板与格式优先级统一 |
 | `test/agent_tool_descriptions_test.dart` | 各工具的中文文案形态、联网指导落点、状态工具互指（默认中文路径） |
 | `test/wire_messages_test.dart` | 报文侧历史 messages 拼装（三种 assistant 形态、占位、vision 图片） |

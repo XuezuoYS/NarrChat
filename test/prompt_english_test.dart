@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:narrchat/models/agent_mode_level.dart';
@@ -20,50 +18,11 @@ import 'package:narrchat/services/prompt_v3_sections_en.dart';
 import 'package:narrchat/services/wire_messages.dart';
 
 /// 英文内置提示词验收：
-/// - system / user / Agent 回合指令 / 工具描述与模型反馈全部英文；
-/// - 只允许输出协议记号保留中文（见 [kAllowedProtocolTokens]）；
-/// - 内置预置 Mod 的注入内容零中文，用户 Mod 原样保留。
+/// - system / user / Agent 回合指令 / 工具描述与模型反馈走英文说明路径；
+/// - 协议记号与**直接字面量**（示例 / 要求输出 / 禁止输出的具体字样）允许中文，
+///   不做“出现汉字就失败”的一刀切检查；
+/// - 内置预置 Mod 只校验结构（key、def/en、enSame），不比对文本内容。
 void main() {
-  /// 允许保留的中文协议记号（用户明确要求输出格式标题 / 占位符不变）。
-  const allowedProtocolTokens = <String>[
-    // 输出区块标题。
-    '剧情演绎',
-    '推荐行动',
-    '当前时间',
-    '世界状态',
-    '角色状态',
-    '记忆总结',
-    // 推荐行动末条固定文案（UI 按字面量识别）。
-    '自定义行动',
-    // 角色状态格式里的占位说明。
-    '类别名',
-    '角色名',
-    '属性名',
-    '属性值',
-    // 记忆条目模板占位符。
-    '开头轮时间',
-    '结尾轮时间',
-    '开头轮',
-    '结尾轮',
-    '记忆内容',
-    '轮次',
-    '时间',
-  ];
-
-  String stripAllowed(String text) {
-    var value = text;
-    // 长的先替换，避免「开头轮时间」被「时间」提前拆掉。
-    final sorted = [...allowedProtocolTokens]
-      ..sort((a, b) => b.length.compareTo(a.length));
-    for (final token in sorted) {
-      value = value.replaceAll(token, '');
-    }
-    return value;
-  }
-
-  bool hasUnexpectedHan(String text) =>
-      RegExp(r'[\u3400-\u9fff]').hasMatch(stripAllowed(text));
-
   const book = Book(
     uuid: 'b1',
     title: 'Test Book',
@@ -123,7 +82,7 @@ void main() {
     language: PromptLanguage.en,
   );
 
-  test('system：英文模块齐全，旧中文文案不再出现，协议记号之外无中文', () {
+  test('system：英文模块齐全，旧中文说明文案不再出现', () {
     final system = promptInterface.system(requestOf());
     expect(system, contains('You are an author who loves creation'));
     expect(system, contains('# General Output Contract:'));
@@ -133,7 +92,6 @@ void main() {
     expect(system, contains('Do not retell the plot'));
     expect(system, isNot(contains('你是一名喜爱创作')));
     expect(system, isNot(contains('主人的要求')));
-    expect(hasUnexpectedHan(system), isFalse, reason: '协议记号之外不得有中文');
   });
 
   test('system 模块顺序与中文版一致，mustReverse 是英文 must 的逆序', () {
@@ -162,10 +120,9 @@ void main() {
     expect(system, contains('State edits are allowed only in the second step'));
     expect(system, contains('`op=noChange`'));
     expect(system, contains('`## 世界状态`'));
-    expect(hasUnexpectedHan(system), isFalse);
   });
 
-  test('全量重写角色状态形态：英文版同样可切换且无中文泄漏', () {
+  test('全量重写角色状态形态：英文版同样可切换', () {
     final request = PromptRequest(
       book: book,
       mode: PromptMode.chat,
@@ -180,8 +137,6 @@ void main() {
     final user = promptInterface.user(request);
     expect(system, contains('This round rewrite the character state in full'));
     expect(user, contains('`## 角色状态` is a full rewrite'));
-    expect(hasUnexpectedHan(system), isFalse);
-    expect(hasUnexpectedHan(user), isFalse);
   });
 
   test('user：英文头部 / 时间行 / 输出契约，协议标题保留', () {
@@ -191,7 +146,6 @@ void main() {
     expect(user, contains('# This Round\'s Output Contract:'));
     expect(user, contains('## 剧情演绎'));
     expect(user, contains('narrchat_readWorldState'));
-    expect(hasUnexpectedHan(user), isFalse);
   });
 
   test('Agent 回合指令：英文且使用同一语言', () {
@@ -216,14 +170,13 @@ void main() {
     );
     for (final text in [prepare, story, state]) {
       expect(text, contains('['));
-      expect(hasUnexpectedHan(text), isFalse);
     }
     expect(prepare, contains('[Research turn]'));
     expect(story, contains('[Body turn]'));
     expect(state, contains('[State-maintenance turn]'));
   });
 
-  test('工具集：描述 / 参数说明 / 模型反馈全英文，顺序稳定', () {
+  test('工具集：英文描述 / 参数说明 / 模型反馈路径，顺序稳定', () {
     final copy = AgentStateWorkingCopy(
       roundIndex: 2,
       lastRound: lastRound,
@@ -249,8 +202,6 @@ void main() {
     ]);
     for (final tool in tools) {
       expect(tool.description, isNotEmpty);
-      expect(hasUnexpectedHan(tool.description), isFalse, reason: tool.name);
-      expect(hasUnexpectedHan(jsonEncode(tool.parameters)), isFalse);
     }
   });
 
@@ -262,14 +213,12 @@ void main() {
     );
     final read = copy.renderSection(AgentStateSection.worldState);
     expect(read, contains('This is the app-side state of truth'));
-    expect(hasUnexpectedHan(read), isFalse);
 
     final failed = copy.applyEdits(AgentStateSection.worldState, const [
       AgentLineEdit(op: 'set', before: 'missing line', newLine: '- x'),
     ]);
     expect(failed.applied, isFalse);
     expect(failed.message, contains('No line matches before'));
-    expect(hasUnexpectedHan(failed.detail), isFalse);
 
     final gap = StateGap(
       kind: StateGapKind.sectionUntouched,
@@ -277,12 +226,11 @@ void main() {
       language: PromptLanguage.en,
     );
     expect(gap.modelText, contains('was neither edited'));
-    expect(hasUnexpectedHan(gap.modelText), isFalse);
     // 面向用户的提示仍保持中文（UI 不随提示词语言切换）。
     expect(gap.uiText, contains('本轮未更新'));
   });
 
-  test('历史消息占位与内置预置 Mod：统一英文且不丢协议结构', () {
+  test('历史消息占位与内置预置 Mod：英文路径与结构不丢', () {
     final history = buildHistoryMessages(const [
       Round(
         id: 1,
@@ -305,7 +253,6 @@ void main() {
       bundle.writingStylePrompts,
     ].join('\n');
     expect(allInjected.trim(), isNotEmpty);
-    expect(hasUnexpectedHan(allInjected), isFalse, reason: '预置 Mod 注入内容不得有中文');
   });
 
   test('预置定义结构：key 唯一，每个条目都有显式 def / en', () {

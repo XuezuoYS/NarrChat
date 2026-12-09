@@ -43,9 +43,11 @@
   不使用语气词与撒娇口吻；英文只保留**工具名**（`narrchat_*`）、**状态块标签**
   （`<worldState>` / `<memorySummary>`）、`op` 取值与参数名；
   不出现成句英文，也不出现 `【中】` / `[EN]` 一类语言标记；
-- **英文模式**：`description`、参数说明与回传模型的 `content` / `modelOutput` 整段英文；
-  只保留工具名、状态块标签、`op` 取值、协议标题（`## 当前时间` 等）与记忆模板占位符。
-  不得用中文写半句、不得把两种语言拼在一条提示里。规则见 `docs/prompt_language.md`；
+- **英文模式**：`description`、参数说明与回传模型的 `content` / `modelOutput` 的
+  **说明文字**整段英文；工具名、状态块标签、`op` 取值、协议标题（`## 当前时间` 等）、
+  记忆模板占位符与**直接字面量**（示例 / 要求输出 / 禁止输出的具体字样）保持原样。
+  字面量可以是中文，不算中文泄漏；不要把字面量翻成英文后改变约束对象。
+  不得用中文写半句说明、不得把两种语言的说明拼在一条提示里。规则见 `docs/prompt_language.md`；
 - **同一口径覆盖所有模型面向文本**：除各工具的 `description` 外（四个状态工具
   的文案），还包括
   状态快照块头（`AgentStateWorkingCopy._renderSections`，单行声明）、缺口指令
@@ -83,7 +85,7 @@
   / `prompt_v3_sections_en.dart`（Mod 文案不受此约定约束）；
 - **参数 schema 文案**沿用同一语言写法（如 `before` / `reason` 的说明）；
 - 契约由 `test/agent_tool_descriptions_test.dart`（中文工具描述形态与调用指导）、
-  `test/prompt_english_test.dart`（英文工具描述 / 参数 / 模型反馈与中文边界）、
+  `test/prompt_english_test.dart`（英文说明文字 / 参数说明 / 模型反馈与直接字面量边界）、
   `test/state_coverage_test.dart` / `test/agent_state_working_copy_test.dart`
   （缺口指令、快照块为单行、无标记）、`test/memory_entry_format_test.dart`
   （条目解析 / 计数）与 `test/prompt_placeholders_test.dart`
@@ -215,6 +217,6 @@ memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」
    统一入库）、`test/wire_messages_test.dart` / `test/ai_response_parser_test.dart`
    （全量模式 4 区块 / 默认模式 3 区块 + `<characterState>` 参考块的历史形态）、
    `test/raw_dialog_test.dart`（Agent 路径与 RAW 捕获）、
-   `test/prompt_english_test.dart`（英文描述 / 参数说明 / 模型反馈与中文边界），使用
+   `test/prompt_english_test.dart`（英文描述 / 参数说明 / 模型反馈与直接字面量边界），使用
    `test/helpers/fakes.dart` 公共替身；
 5. 更新本文档与 `docs/agent_mode.md`。

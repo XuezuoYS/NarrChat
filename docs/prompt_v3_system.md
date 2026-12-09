@@ -9,7 +9,8 @@
 
 > **英文模式**：本文件的 8 模块、模块顺序、空块删除与 `mustReverse` 结构在英文版中
 > 完全不变；只把**说明文字**换成英文。输出区块标题、记忆模板占位符等协议记号
-> 在两种语言中共用中文（清单见 `docs/prompt_language.md` §四）。改完中文模板后
+> 在两种语言中共用中文（清单见 `docs/prompt_language.md` §四）；示例、要求模型
+> 原样输出 / 禁止输出的**直接字面量**也可以保留中文，不算中文泄漏。改完中文模板后
 > 必须同步英文版，测试见 `test/prompt_english_test.dart`。
 
 v2 把整段 system 当一个大字符串拼；v3 改成**按模块切分注入**——借 DeepSeek Harness 的做法：
@@ -579,5 +580,6 @@ return modules.map((m) => m.text).join('\n\n'); // system()
 9. 改完同步 `prompt_v3_sections.dart` 与 `prompt_v3_sections_en.dart`（上下文改动同步
    `prompt_v3_context.dart` / `prompt_v3_context_en.dart`），并跑 `flutter test`；
 10. 注入文案使用**准确的书面语**：仅在模型人设部分用语气词与撒娇口吻，术语与占位符写法保持统一。
-11. 英文版只换说明文字，不换模块顺序、空块规则、`mustReverse` 结构、协议标题与记忆占位符；
-   跑 `test/prompt_english_test.dart` 确认协议记号之外无中文。
+11. 英文版只换**说明文字**，不换模块顺序、空块规则、`mustReverse` 结构、协议标题、
+    记忆占位符与直接字面量（示例 / 要求输出 / 禁止输出的具体字样可以保留中文）；
+    不要把字面量当成“中文泄漏”删掉或翻译掉。
