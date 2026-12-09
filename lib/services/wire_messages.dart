@@ -50,8 +50,9 @@ enum AssistantHistoryShape {
 ///
 /// [characterStateAsReference] = true（默认模式）：最新一轮不再输出
 /// `## 角色状态` 成品格式，改为在消息末尾追加 `<characterState round="N">`
-/// 参考块（空状态带 `empty="true"`）。这是**输入**，不是输出格式；全量模式
-/// （开关开）传 false，保持成品格式。
+/// 参考块（空状态带 `empty="true"`）。这是**输入**，不是输出格式；模型若把它
+/// 照抄进本轮回复，[AiResponseParser.parse] 会宽容收下（剥掉标签后当角色状态
+/// 增量）。全量模式（开关开）传 false，保持成品格式。
 List<Map<String, dynamic>> buildHistoryMessages(
   List<Round> rounds, {
   List<Map<String, dynamic>> Function(Round round)? imagePartsFor,

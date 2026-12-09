@@ -45,7 +45,30 @@ Chat 与 Agent 两个模式都按这套规则走（Agent 的角色状态仍随�
 - 空状态写 `<characterState round="1" empty="true"></characterState>`；
 - 它是**输入**，不是输出范例：模型本轮的 `## 角色状态` 仍是增量，应用照常
   按名字合并；
-- 参考块只出现在历史消息里，不参与正文解析与落库。
+- 参考块本身只出现在历史消息里，不参与正文解析与落库；模型若把标签照抄进
+  本轮回复，解析侧会宽容收下（见下节）。
+
+## 模型照抄参考块时的宽容解析
+
+参考块是输入的形态，但模型有时会把它当成输出格式照抄。解析侧
+（`AiResponseParser`）于是把 `<characterState>` 当作角色状态的**备用载体**：
+
+- 标签可单独成节（不写 `## 角色状态`），也可与标题**组合**：
+  `<characterState> # 角色状态`、`## 角色状态 <characterState>` 都行；
+  标签在前 / 标题在前、同一行 / 分行都兼容；
+- 标签里的属性（`round="2"` / `empty="true"`）、大小写、围栏、未闭合标签、
+  独占一行的孤立 `</characterState>` 都尽量兼容；
+- 只有含 `## 角色名` 条目的标签块才当角色状态收下；纯正文 / 说明文字只剥标签，
+  内容留在原处参与正常解析（正文不会被吞）；
+- 取用顺序：`## 角色状态` 区块里有角色条目（`## 角色名`）就以区块为准；
+  区块缺失、为空、或没有角色条目时，回退到标签块；
+- 标签块会从原位置整块摘掉：不会污染 `## 当前时间` / `## 世界状态` 等相邻
+  区块，也不会被当成正文；整份回复被标签包住时只剥标签、不动正文；
+- 历史消息序列化也会剥掉旧数据里残留的标签，避免标签在下一轮里越套越深。
+
+这套兼容只在解析侧放宽**输入**：输出契约、提示词与历史消息的拼合形态都不变。
+全量模式也走同一个解析器，因此同样兼容（全量模式的历史里通常不会出现标签，
+实际没有影响）。
 
 ## 应用侧合并（`CharacterStateMerge`）
 
@@ -117,5 +140,6 @@ Chat 与 Agent 两个模式都按这套规则走（Agent 的角色状态仍随�
 - 提示词文案：`lib/services/prompt_v3_sections.dart`（默认 / 全量两套常量）；
 - 本轮提醒：`lib/services/prompt_v3_context.dart`（Chat 本轮契约、Agent 正文回合）；
 - 合并：`lib/services/character_state_merge.dart`；
+- 解析 / 标签兼容：`lib/services/ai_response_parser.dart`；
 - 落库策略：`lib/providers/round_provider.dart`（`sendIntent`）；
 - 设置：`lib/providers/prompt_settings_provider.dart` + 通用设置表单。

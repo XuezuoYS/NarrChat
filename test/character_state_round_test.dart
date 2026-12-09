@@ -37,6 +37,17 @@ void main() {
       '## 角色状态\n$characterState\n\n'
       '## 记忆总结\n- 2 | 第二天 辰时 | 继续';
 
+  /// 模型模仿历史参考块的形态：不写 `## 角色状态`，只在末尾追加
+  /// `<characterState>`（当前 bug 的触发形态）。
+  String taggedChatResponse() =>
+      '## 剧情演绎\n第二章正文\n\n'
+      '## 推荐行动\n继续\n\n'
+      '## 当前时间\n第二天 辰时\n\n'
+      '## 世界状态\n\n'
+      '<characterState round="1">\n# 主角\n## 林远\n- 气血：70\n'
+      '</characterState>\n\n'
+      '## 记忆总结\n- 2 | 第二天 辰时 | 继续';
+
   Future<({RoundProvider provider, RecordingAiService ai})> build({
     bool full = false,
     String baseCharacterState = baseState,
@@ -114,6 +125,57 @@ void main() {
     final user = '${messages.last['content']}';
     expect(user, contains('只写本轮出场（或需要删除）的角色'));
     expect(user, isNot(contains('按全量重写处理')));
+  });
+
+  test('默认模式：AI 模仿 `<characterState>` 参考块也能合并上屏', () async {
+    final built = await build();
+    built.ai.content = taggedChatResponse();
+
+    expect(
+      await built.provider.sendRound(userInput: '第二章', book: book),
+      isTrue,
+    );
+    final round = roundOf(built.provider, 2);
+    // 增量照常按名字合并：出场角色更新，未出场角色保留。
+    expect(round.characterState, '''
+# 主角
+
+## 林远
+
+- 气血：70
+
+# 女主角
+
+## 苏浅浅
+
+- 心情：平静''');
+    expect(round.characterState, isNot(contains('<characterState')));
+    // 标签块不能污染相邻区块（曾经会被并进 `## 当前时间`）。
+    expect(round.currentTime, '第二天 辰时');
+    expect(round.worldState, isEmpty);
+    expect(round.memorySummary, '- 2 | 第二天 辰时 | 继续');
+  });
+
+  test('默认模式：多个标签块按出现顺序拼接，后写的同名角色生效', () async {
+    final built = await build();
+    built.ai.content =
+        '## 剧情演绎\n第二章正文\n\n'
+        '## 推荐行动\n继续\n\n'
+        '## 当前时间\n第二天 辰时\n\n'
+        '<characterState round="1">\n# 主角\n## 林远\n- 气血：70\n'
+        '</characterState>\n\n'
+        '<characterState round="2">\n# 主角\n## 林远\n- 气血：65\n'
+        '</characterState>\n\n'
+        '## 记忆总结\n- 2 | 第二天 辰时 | 继续';
+
+    expect(
+      await built.provider.sendRound(userInput: '第二章', book: book),
+      isTrue,
+    );
+    final round = roundOf(built.provider, 2);
+    expect(round.characterState, contains('- 气血：65'));
+    expect(round.characterState, isNot(contains('- 气血：70')));
+    expect(round.characterState, contains('林远'));
   });
 
   test('默认模式：删除标记移除角色，并收起空类别', () async {

@@ -297,6 +297,314 @@ void main() {
     });
   });
 
+  group('AiResponseParser 角色状态标签宽容解析（默认模式模仿参考块）', () {
+    test('只写 <characterState> 标签块：取块内容，且不污染其它区块', () {
+      const raw = '''
+## 剧情演绎
+正文一。
+
+## 推荐行动
+继续前进。
+
+## 当前时间
+第三天 午时
+
+<characterState round="2">
+# 主角
+
+## 林远
+
+- 气血：70
+</characterState>
+
+## 世界状态
+晴天。
+
+## 记忆总结
+- 第2轮｜日期：第三天 午时｜继续
+''';
+      final result = AiResponseParser.parse(raw);
+      expect(result.characterState, '# 主角\n\n## 林远\n\n- 气血：70');
+      expect(result.currentTime, '第三天 午时');
+      expect(result.worldState, '晴天。');
+      expect(result.memorySummary, '- 第2轮｜日期：第三天 午时｜继续');
+      expect(result.aiNarrative, '正文一。');
+      expect(result.recommendedAction, '继续前进。');
+    });
+
+    test('标题在前 + 标签块：剥掉两处标记，正文不残留标签', () {
+      const raw = '''
+## 角色状态
+<characterState round="2">
+# 主角
+## 林远
+- 气血：70
+</characterState>
+''';
+      expect(
+        AiResponseParser.parse(raw).characterState,
+        '# 主角\n## 林远\n- 气血：70',
+      );
+    });
+
+    test('标签在前 + `#角色状态`（同一行相邻、无空格）：剥掉标题与标签', () {
+      const raw = '''
+<characterState> #角色状态
+# 主角
+## 林远
+- 气血：70
+</characterState>
+''';
+      expect(
+        AiResponseParser.parse(raw).characterState,
+        '# 主角\n## 林远\n- 气血：70',
+      );
+    });
+
+    test('`## 角色状态 <characterState>`（双 #、同一行）：兼容', () {
+      const raw = '''
+## 角色状态 <characterState>
+# 主角
+## 林远
+- 气血：70
+</characterState>
+''';
+      expect(
+        AiResponseParser.parse(raw).characterState,
+        '# 主角\n## 林远\n- 气血：70',
+      );
+    });
+
+    test('`#角色状态 <characterState>`（标题在前、同一行、无空格）：兼容', () {
+      const raw = '''
+#角色状态 <characterState>
+# 主角
+## 林远
+- 气血：70
+</characterState>
+''';
+      expect(
+        AiResponseParser.parse(raw).characterState,
+        '# 主角\n## 林远\n- 气血：70',
+      );
+    });
+
+    test('标签块内套围栏：围栏与标签一起剥掉', () {
+      const raw = '''
+## 角色状态
+<characterState round="2">
+```markdown
+# 主角
+## 林远
+- 气血：70
+```
+</characterState>
+''';
+      expect(
+        AiResponseParser.parse(raw).characterState,
+        '# 主角\n## 林远\n- 气血：70',
+      );
+    });
+
+    test('标签块被区块围栏包住：同样剥干净', () {
+      const raw = '''
+## 角色状态
+```markdown
+<characterState round="2">
+# 主角
+## 林远
+- 气血：70
+</characterState>
+```
+''';
+      expect(
+        AiResponseParser.parse(raw).characterState,
+        '# 主角\n## 林远\n- 气血：70',
+      );
+    });
+
+    test('标签未闭合：取到下一个已知区块标题之前', () {
+      const raw = '''
+## 当前时间
+第三天 午时
+
+<characterState round="2">
+# 主角
+## 林远
+- 气血：70
+
+## 记忆总结
+- 第2轮｜日期：第三天 午时｜继续
+''';
+      final result = AiResponseParser.parse(raw);
+      expect(result.characterState, '# 主角\n## 林远\n- 气血：70');
+      expect(result.currentTime, '第三天 午时');
+      expect(result.memorySummary, '- 第2轮｜日期：第三天 午时｜继续');
+    });
+
+    test('空标签（empty="true"）：角色状态为空，标签不污染其它区块', () {
+      const raw = '''
+## 当前时间
+第三天 午时
+
+<characterState round="1" empty="true"></characterState>
+
+## 记忆总结
+- 第1轮｜日期：第三天 午时｜入门
+''';
+      final result = AiResponseParser.parse(raw);
+      expect(result.characterState, isEmpty);
+      expect(result.currentTime, '第三天 午时');
+      expect(result.memorySummary, '- 第1轮｜日期：第三天 午时｜入门');
+    });
+
+    test('标签属性 / 大小写 / 自闭合容错', () {
+      const raw = '''
+## 剧情演绎
+正文一。
+
+<CHARACTERSTATE ROUND="2">
+# 主角
+## 林远
+- 气血：70
+</characterState>
+
+<characterState />
+
+## 当前时间
+第三天 午时
+''';
+      final result = AiResponseParser.parse(raw);
+      expect(result.characterState, '# 主角\n## 林远\n- 气血：70');
+      expect(result.aiNarrative, '正文一。');
+      expect(result.currentTime, '第三天 午时');
+    });
+
+    test('`## 角色状态` 与标签块同时有结构：以区块为准', () {
+      const raw = '''
+## 角色状态
+# 主角
+## 林远
+- 气血：70
+
+<characterState round="1">
+# 主角
+## 林远
+- 气血：80
+</characterState>
+''';
+      expect(
+        AiResponseParser.parse(raw).characterState,
+        '# 主角\n## 林远\n- 气血：70',
+      );
+    });
+
+    test('区块只剩说明文字（或无角色条目）时回退到标签块', () {
+      const raw = '''
+## 角色状态
+# 主角
+
+<characterState round="1">
+# 主角
+## 林远
+- 气血：70
+</characterState>
+''';
+      expect(
+        AiResponseParser.parse(raw).characterState,
+        '# 主角\n## 林远\n- 气血：70',
+      );
+    });
+
+    test('区块只剩说明文字（无角色结构）时回退到标签块', () {
+      const raw = '''
+## 角色状态
+（本轮无新增角色）
+
+<characterState round="1">
+# 主角
+## 林远
+- 气血：70
+</characterState>
+''';
+      expect(
+        AiResponseParser.parse(raw).characterState,
+        '# 主角\n## 林远\n- 气血：70',
+      );
+    });
+
+    test('整份回复被标签包住：只去标签，不把正文误当角色状态吞掉', () {
+      const raw = '''
+<characterState>
+## 剧情演绎
+正文一。
+
+## 当前时间
+第三天 午时
+</characterState>
+''';
+      final result = AiResponseParser.parse(raw);
+      expect(result.aiNarrative, '正文一。');
+      expect(result.currentTime, '第三天 午时');
+      expect(result.characterState, isEmpty);
+    });
+
+    test('无标题整段正文被标签包住：正文保留，不误当角色状态', () {
+      const raw = '''
+<characterState>
+主角踏入山门。
+</characterState>
+''';
+      final result = AiResponseParser.parse(raw);
+      expect(result.aiNarrative, '主角踏入山门。');
+      expect(result.characterState, isEmpty);
+    });
+
+    test('行内提到的标签原样保留；独占一行的关闭标签剔除', () {
+      const raw = '''
+## 剧情演绎
+模型会输出 <characterState> 和 </characterState>。
+
+## 角色状态
+# 主角
+## 林远
+- 气血：70
+</characterState>
+''';
+      final result = AiResponseParser.parse(raw);
+      expect(result.aiNarrative, contains('和 </characterState>'));
+      expect(result.characterState, '# 主角\n## 林远\n- 气血：70');
+    });
+
+    test('正文里内联提到标签：原样保留，不触发吞并', () {
+      const raw = '''
+## 剧情演绎
+模型会输出 <characterState> 这个标签。
+
+## 当前时间
+第三天 午时
+''';
+      final result = AiResponseParser.parse(raw);
+      expect(result.aiNarrative, contains('<characterState>'));
+      expect(result.currentTime, '第三天 午时');
+    });
+
+    test('历史消息里的参考块剥掉旧数据残留标签（不嵌套、不传染）', () {
+      const dirty =
+          '<characterState round="2">\n# 主角\n## 林远\n- 气血：70\n'
+          '</characterState>';
+      expect(
+        AiResponseParser.characterStateReferenceBlock(dirty, roundIndex: 3),
+        '<characterState round="3">\n# 主角\n## 林远\n- 气血：70\n'
+        '</characterState>',
+      );
+      expect(
+        AiResponseParser.fenceCharacterState(dirty),
+        '```markdown\n# 主角\n## 林远\n- 气血：70\n```',
+      );
+    });
+  });
+
   group('AiResponseParser serialize 反解析', () {
     test('完整 6 字段反解析为原生 6 标题格式（顺序与 v2 契约一致）', () {
       expect(

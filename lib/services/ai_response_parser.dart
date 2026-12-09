@@ -52,6 +52,14 @@ class ParsedAiResponse {
 ///   角色状态是**本轮增量**（默认模式只含出场 / 待删除角色）；按名字合并进
 ///   上一轮完整状态由 `CharacterStateMerge` 在落库前完成，本解析器不猜结构。
 ///
+/// - **兼容 `<characterState>` 参考块的模仿**（默认模式最常见）：模型看到历史里
+///   的 `<characterState round="N">…</characterState>` 后，可能把它当成输出格式
+///   照抄。解析侧把**含角色条目的**标签块当作角色状态的备用载体——标签与围栏
+///   一并剥掉，正文照常落库；纯正文 / 说明文字的标签块只剥标签，内容留在原处；
+///   `## 角色状态` 与标签的**组合**（标题在前 / 标签在前、同一行相邻）都兼容，
+///   且标签块不会污染当前时间、世界状态等相邻区块。该兼容只放宽**输入**，
+///   不改变输出契约；历史消息序列化会顺带剥掉旧数据里残留的标签，避免越套越深。
+///
 /// 剧情演绎缺失时的正文兜底（应对 AI 幻觉放弃输出 `## 剧情演绎`）：
 /// 1. 存在 `正文` 标题区块时，将其内容视为正文（优先级次之）；
 /// 2. 否则若响应开头存在「无标题直接开始生成」的内容，将其视为正文。
@@ -94,6 +102,37 @@ class AiResponseParser {
       if (e.value != _bodyField) e.value: e.key,
   };
 
+  /// 角色状态标签标记：`<characterState …>` / `</characterState>`。
+  ///
+  /// 容忍标签名大小写、标签内空白、属性（`round="2"` / `empty="true"`）与自闭合。
+  /// 标签名以 [CharacterStateMerge.referenceTag] 为单一真源——它与历史参考块
+  /// 必须始终一致。
+  static final RegExp _characterStateMarker = RegExp(
+    '<\\s*/?\\s*${RegExp.escape(CharacterStateMerge.referenceTag)}'
+    '(?:\\s[^<>]*)?\\s*/?\\s*>',
+    caseSensitive: false,
+  );
+
+  /// 关闭标签（配对用；不接受属性）。
+  static final RegExp _characterStateClose = RegExp(
+    '<\\s*/\\s*${RegExp.escape(CharacterStateMerge.referenceTag)}\\s*>',
+    caseSensitive: false,
+  );
+
+  /// 标记以 `</` 开头 = 关闭标签。
+  static final RegExp _closeMarkerPrefix = RegExp(r'^<\s*/');
+
+  /// 标记以 `/>` 结尾 = 自闭合（允许 `/` 与 `>` 之间有空白）。
+  static final RegExp _selfClosingMarker = RegExp(r'/\s*>$');
+
+  /// 整行只有标题记号（如 `#` / `##`），用于判断标签是否处在「标题之后」。
+  static final RegExp _headingOnly = RegExp(r'^#{1,6}$');
+
+  /// `## 角色名` 行（恰好两个 `#`，允许行首空白与缺空格；`###` 及以下不算）。
+  static final RegExp _stateEntryHeading = RegExp(r'^\s*##(?!#)\s*\S');
+
+  static final RegExp _whitespace = RegExp(r'\s+');
+
   static ParsedAiResponse parse(String raw) {
     final buffers = <String, StringBuffer>{
       for (final field in _sectionToField.values) field: StringBuffer(),
@@ -103,6 +142,10 @@ class AiResponseParser {
       return const ParsedAiResponse();
     }
 
+    // 先把 `<characterState>` 标签块摘出来（模型模仿历史参考块的形态）：
+    // 标签块内容作为角色状态的备用载体，标签本身不再进入任何区块。
+    final pulled = _pullCharacterStateBlocks(raw);
+
     // 当前正在写入的字段；未匹配到任何区块前为 null。
     String? currentField;
     // 响应开头、首个标题之前的无标题内容（可能为「无标题直接开始生成的正文」）。
@@ -110,7 +153,7 @@ class AiResponseParser {
     // 是否已遇到第一个标题：此后内容不再计入 [preamble]。
     var encounteredHeading = false;
 
-    for (final line in raw.split('\n')) {
+    for (final line in pulled.text.split('\n')) {
       final heading = _tryParseHeading(line);
       if (heading != null) {
         encounteredHeading = true;
@@ -143,12 +186,194 @@ class AiResponseParser {
     return ParsedAiResponse(
       aiNarrative: aiNarrative,
       worldState: fieldValue('worldState'),
-      // 角色状态按契约可能带 ```markdown 围栏：提取即剥离（无围栏也兼容）。
-      characterState: stripOptionalFence(fieldValue('characterState')),
+      // 角色状态优先取 `## 角色状态` 区块（输出契约形态），取不到再看标签块：
+      // 模型模仿参考块时会把增量写在 `<characterState>` 里。两处都做同一套清洗
+      // （剥标签 / 围栏 / 重复的「角色状态」标题行）。
+      characterState: _resolveCharacterState(
+        fieldValue('characterState'),
+        pulled.blocks,
+      ),
       memorySummary: fieldValue('memorySummary'),
       currentTime: fieldValue('currentTime'),
       recommendedAction: fieldValue('recommendedAction'),
     );
+  }
+
+  /// 角色状态最终取值：`## 角色状态` 区块里有角色条目（`## 角色名`）时优先；
+  /// 区块缺失 / 为空 / 只剩说明文字时，回退到 `<characterState>` 标签块。
+  ///
+  /// 两者同时存在「都有条目」时以区块为准——区块是输出契约形态，标签块更可能
+  /// 只是模型照抄进来的上一轮参考内容。
+  static String _resolveCharacterState(
+    String sectionValue,
+    List<String> tagBlocks,
+  ) {
+    final fromSection = sanitizeCharacterState(sectionValue);
+    if (_hasStateHeadings(fromSection)) return fromSection;
+    final fromTags = sanitizeCharacterState(tagBlocks.join('\n\n'));
+    return fromTags.isNotEmpty ? fromTags : fromSection;
+  }
+
+  /// 是否含角色状态的结构行（`## 角色名`；`#` 只是类别、`###` 及以下算正文，
+  /// 都不构成一次可用的增量）。
+  static bool _hasStateHeadings(String text) {
+    for (final line in text.split('\n')) {
+      if (_stateEntryHeading.hasMatch(line)) return true;
+    }
+    return false;
+  }
+
+  /// 清洗角色状态正文：剥标签标记、可选围栏、重复的「角色状态」标题行。
+  ///
+  /// 历史消息（[fenceCharacterState] / [characterStateReferenceBlock]）也走同一
+  /// 清洗：旧数据里残留的标签不会继续被模型模仿，也不会在下一轮里越套越深。
+  static String sanitizeCharacterState(String text) {
+    var value = text;
+    // 交替剥「标签 → 围栏 → 重复标题」；最多三轮，正常输入一轮就稳定。
+    for (var i = 0; i < 3; i++) {
+      final before = value;
+      value = value.replaceAll(_characterStateMarker, '').trim();
+      value = stripOptionalFence(value).trim();
+      value = _stripLeadingSectionHeading(value);
+      if (value == before) break;
+    }
+    return value;
+  }
+
+  /// 去掉开头的「角色状态」标题行（`<characterState> ## 角色状态` 这类组合形态）。
+  static String _stripLeadingSectionHeading(String text) {
+    final lines = text.split('\n');
+    if (lines.isEmpty) return text;
+    final heading = _tryParseHeading(lines.first);
+    if (heading == null) return text;
+    if (heading.replaceAll(_whitespace, '') != '角色状态') return text;
+    return lines.sublist(1).join('\n').trim();
+  }
+
+  /// 摘出响应里的 `<characterState>` 标签块。
+  ///
+  /// 返回「去掉标签块之后的文本」+「各块正文」。规则：
+  /// - 只有**行首**（前面最多是标题标记或 `## 角色状态` 标题本身）的开启标签
+  ///   才算候选——正文里顺口提到标签时原样保留，避免误吞剧情；
+  /// - 只有含 `## 角色名` 条目、且不包着别的区块的候选才当角色状态摘走；
+  ///   纯正文 / 说明文字只剥标签、内容留在原处参与正常解析；
+  /// - 块内有配对关闭标签时整块摘除；未闭合时取到下一个已知区块标题之前；
+  /// - 自闭合标签按空块处理；**独占一行**的孤立关闭标签剔除，行内提到的保留；
+  /// - 块内若包着**别的**区块标题（如整份回复被套进标签），只去掉标签本身、
+  ///   内容留在原处，交给正常解析，避免把正文误当角色状态吞掉。
+  static ({String text, List<String> blocks}) _pullCharacterStateBlocks(
+    String raw,
+  ) {
+    final kept = StringBuffer();
+    final blocks = <String>[];
+    var cursor = 0;
+    while (cursor < raw.length) {
+      final match = _characterStateMarker.firstMatch(raw.substring(cursor));
+      if (match == null) break;
+      final start = cursor + match.start;
+      final end = cursor + match.end;
+      final marker = match.group(0)!;
+
+      // 孤立关闭标签：独占一行时剔除（防止旧残留污染相邻区块）；行内提到时保留。
+      if (_closeMarkerPrefix.hasMatch(marker)) {
+        final before = raw.substring(_lineStartOf(raw, start), start).trim();
+        final after = raw.substring(end, _lineEndOf(raw, end)).trim();
+        kept.write(
+          before.isEmpty && after.isEmpty
+              ? raw.substring(cursor, start)
+              : raw.substring(cursor, end),
+        );
+        cursor = end;
+        continue;
+      }
+      // 正文里的内联标签（如「模型会输出 <characterState>」）：不当块，原样保留。
+      if (!_isCharacterStateBlockStart(raw, start)) {
+        kept.write(raw.substring(cursor, end));
+        cursor = end;
+        continue;
+      }
+      kept.write(raw.substring(cursor, start));
+      // 自闭合：无正文，直接剔除。
+      if (_selfClosingMarker.hasMatch(marker)) {
+        cursor = end;
+        continue;
+      }
+      final close = _characterStateClose.firstMatch(raw.substring(end));
+      if (close == null) {
+        // 未闭合：内容取到下一个已知区块标题之前（或文末）。
+        final stop = _nextSectionLineStart(raw, end) ?? raw.length;
+        final content = raw.substring(end, stop);
+        if (_looksLikeCharacterState(content)) {
+          blocks.add(content);
+        } else {
+          kept.write(content);
+        }
+        cursor = stop;
+        continue;
+      }
+      final closeStart = end + close.start;
+      final closeEnd = end + close.end;
+      final content = raw.substring(end, closeStart);
+      if (_looksLikeCharacterState(content)) {
+        blocks.add(content);
+      } else {
+        kept.write(content);
+      }
+      cursor = closeEnd;
+    }
+    kept.write(raw.substring(cursor));
+    return (text: kept.toString(), blocks: blocks);
+  }
+
+  /// 标签块内容能否当角色状态增量：含 `## 角色名` 条目，且不包着别的区块。
+  static bool _looksLikeCharacterState(String content) =>
+      _hasStateHeadings(content) && !_containsOtherSectionHeading(content);
+
+  /// [index] 所在行的行首偏移。
+  static int _lineStartOf(String raw, int index) =>
+      index == 0 ? 0 : raw.lastIndexOf('\n', index - 1) + 1;
+
+  /// [index] 所在行的行尾（换行符之前）偏移。
+  static int _lineEndOf(String raw, int index) {
+    final newline = raw.indexOf('\n', index);
+    return newline < 0 ? raw.length : newline;
+  }
+
+  /// 开启标签是否处在「块的位置」：行首，或紧跟标题标记 / `## 角色状态` 标题。
+  static bool _isCharacterStateBlockStart(String raw, int tagStart) {
+    final prefix = raw.substring(_lineStartOf(raw, tagStart), tagStart).trim();
+    if (prefix.isEmpty || _headingOnly.hasMatch(prefix)) return true;
+    final heading = _tryParseHeading(prefix);
+    if (heading == null) return false;
+    return _matchSection(heading) == 'characterState';
+  }
+
+  /// 从 [from] 起，下一个「已知区块」标题行的起点（行首的偏移）；没有返回 null。
+  static int? _nextSectionLineStart(String raw, int from) {
+    var lineStart = from;
+    while (lineStart < raw.length) {
+      final newline = raw.indexOf('\n', lineStart);
+      final lineEnd = newline < 0 ? raw.length : newline;
+      final atLineStart = lineStart == 0 || raw[lineStart - 1] == '\n';
+      if (atLineStart) {
+        final heading = _tryParseHeading(raw.substring(lineStart, lineEnd));
+        if (heading != null && _matchSection(heading) != null) return lineStart;
+      }
+      if (newline < 0) break;
+      lineStart = newline + 1;
+    }
+    return null;
+  }
+
+  /// 标签块内是否包着**别的**区块标题（角色状态除外）。
+  static bool _containsOtherSectionHeading(String text) {
+    for (final line in text.split('\n')) {
+      final heading = _tryParseHeading(line);
+      if (heading == null) continue;
+      final field = _matchSection(heading);
+      if (field != null && field != 'characterState') return true;
+    }
+    return false;
   }
 
   /// ``` 围栏开启行（``` / ```markdown / ```md，允许前后空白）。
@@ -168,9 +393,10 @@ class AiResponseParser {
   ///
   /// 反解析（历史 assistant 消息）与正文契约同形，模型在历史里看到的形状与
   /// 系统指令要求的一致；[parse] 提取时会再次剥离，故 `parse(serialize(x))`
-  /// 往返不变。
+  /// 往返不变。写入前先做 [sanitizeCharacterState]：旧数据里残留的标签标记
+  /// 不会带进历史消息，避免模型继续模仿标签。
   static String fenceCharacterState(String value) {
-    final text = stripOptionalFence(value).trim();
+    final text = sanitizeCharacterState(value);
     if (text.isEmpty) return '';
     return '```markdown\n$text\n```';
   }
@@ -245,13 +471,16 @@ class AiResponseParser {
   /// `empty="true"`（如 `<characterState round="1" empty="true"></characterState>`）。
   /// 它是**输入**，不是输出格式：不带 `## 角色状态` 标题与围栏，也不参与
   /// [parse] 的反解析——模型本轮仍按正文契约写 `## 角色状态` 增量。
+  ///
+  /// 正文先经 [sanitizeCharacterState] 清洗：旧数据里残留的标签标记会被剥掉，
+  /// 不会与参考块自身叠成嵌套标签再被模型模仿。
   static String characterStateReferenceBlock(
     String characterState, {
     int roundIndex = 0,
   }) {
     final tag = CharacterStateMerge.referenceTag;
     final head = roundIndex > 0 ? '<$tag round="$roundIndex"' : '<$tag';
-    final text = stripOptionalFence(characterState).trim();
+    final text = sanitizeCharacterState(characterState);
     if (text.isEmpty) return '$head empty="true"></$tag>';
     return '$head>\n$text\n</$tag>';
   }
@@ -314,8 +543,12 @@ class AiResponseParser {
   }
 
   /// 将标题文本与已知区块名匹配（忽略所有空白，提高容错性）。
+  ///
+  /// 先剥掉状态标签标记：`<characterState>` 与「角色状态」标题的组合
+  /// （标签在前 / 标题在前）都能落到同一个区块。
   static String? _matchSection(String heading) {
-    final normalized = heading.replaceAll(RegExp(r'\s+'), '');
+    final normalized = _stripCharacterStateMarkers(heading)
+        .replaceAll(_whitespace, '');
     for (final section in _sections) {
       if (normalized == section) {
         return _sectionToField[section];
@@ -323,4 +556,8 @@ class AiResponseParser {
     }
     return null;
   }
+
+  /// 去掉文本里的状态标签标记（保留其包围的内容）。
+  static String _stripCharacterStateMarkers(String text) =>
+      text.replaceAll(_characterStateMarker, '').trim();
 }
