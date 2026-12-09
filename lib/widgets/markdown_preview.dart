@@ -8,6 +8,8 @@
 ///   `[!CAUTION]` 渲染为 GitHub Alerts 彩色提示块；`==高亮==` 渲染为荧光标记；
 ///   `- [x]` 任务列表渲染为 GitHub 风格复选框；围栏代码块按 GitHub 语法
 ///   配色（注释/字符串/数字/关键字/函数）着色；
+/// - **围栏代码块默认自动换行**，块右上角有开关可切到「不换行」（横向滚动），
+///   详见 [_MarkdownCodeBlock]；
 /// - **色彩对齐 NarrChat 主题**：正文 / 边框 / 代码块背景等一律取自
 ///   `NarrChatColors`（[context.narrColors]），随亮暗主题自动切换；
 /// - 链接蓝、行内代码前景等 GitHub 语义色沿用既有 `MarkdownSyntaxColors` 中的
@@ -23,13 +25,16 @@
 /// - 自定义块级 builder 返回非 null 时会**替换**默认渲染（子元素不会自动出现），
 ///   因此 alert 构建器需自行递归渲染 `md.Element` 子节点（标题行 + 正文块）；
 /// - h1/h2 底部边框线同样通过自定义块级 builder 实现（在默认 Column 之上包一层
-///   带 `border-bottom` 的容器），浅/深色边框颜色随主题。
+///   带 `border-bottom` 的容器），浅/深色边框颜色随主题；
+/// - 围栏代码块（`pre`）由 [_CodeBlockBuilder] 接管，改默认的横向滚动为
+///   「自动换行 + 可关闭」；接管方式与两个必须守住的坑见该类的文档。
 library;
 
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -179,6 +184,13 @@ class GitHubMarkdownStyle {
   /// 观感才与整体解析一致。
   static const double blockSpacing = 12;
 
+  /// 围栏代码块的内边距。
+  ///
+  /// 代码块由 [_MarkdownCodeBlock] 自己排版（见 [_CodeBlockBuilder]），
+  /// 这里同时喂给样式表的 `codeblockPadding`，保持「预览样式表」仍是
+  /// 代码块留白的单一真源（别在两边各写一份数字）。
+  static const EdgeInsets codeBlockPadding = EdgeInsets.all(12);
+
   /// 依据当前主题亮度返回 GitHub 风格的样式表。
   ///
   /// [base] 为正文基样式（默认主题 `bodyMedium`）；h1/h2 底部边框线由
@@ -279,7 +291,7 @@ class GitHubMarkdownStyle {
       tableCellsPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       tableCellsDecoration: const BoxDecoration(),
       // 代码块：浅底 + 圆角 + 边框。
-      codeblockPadding: const EdgeInsets.all(12),
+      codeblockPadding: codeBlockPadding,
       codeblockDecoration: BoxDecoration(
         color: git.codeBlockBg,
         borderRadius: BorderRadius.circular(6),
@@ -313,13 +325,16 @@ class GitHubMarkdownStyle {
     ],
   );
 
-  /// 统一的元素构建器集合（alerts 容器 / 行内代码 / 高亮）。
+  /// 统一的元素构建器集合（alerts 容器 / 行内代码 / 高亮 / 围栏代码块）。
   ///
-  /// ⚠️ 不在此注册 `pre`/`h1~h6` 块级 builder：自定义块级 builder 返回
-  /// 非 null 时会破坏 flutter_markdown 的 `_inlines` 栈不变量
-  /// （`_inlines.isEmpty` 断言崩溃），标题底边框改由样式表
-  /// `decoration: underline` 近似实现；围栏代码块走默认 `pre` 渲染路径 +
-  /// [syntaxHighlighter] 着色，行内 code 由 [_InlineCodeBuilder] 绘制圆角底。
+  /// `pre` 是本集合里唯一自行接管的块级元素（围栏代码块要支持自动换行与
+  /// 右上角开关，默认路径做不到），接管方式与两个必须守住的坑见
+  /// [_CodeBlockBuilder] 的文档。
+  ///
+  /// ⚠️ 其余块级元素（`h1~h6` 等）仍**不得**注册自定义 builder：返回非 null 会
+  /// 破坏 flutter_markdown 的 `_inlines` 栈不变量（`_inlines.isEmpty` 断言崩溃）。
+  /// 标题底边框改由样式表 `decoration: underline` 近似实现；行内 code 由
+  /// [_InlineCodeBuilder] 绘制圆角底。
   ///
   /// 构建器本身无状态（`visit*` 时按 [BuildContext] 现取配色），共享同一实例
   /// 即可；以不可变 Map 暴露，避免调用点误改全局状态。
@@ -328,6 +343,7 @@ class GitHubMarkdownStyle {
     'div': _AlertBlockBuilder(),
     'code': _InlineCodeBuilder(),
     'mark': _HighlightBuilder(),
+    'pre': _CodeBlockBuilder(),
   });
 
   /// 代码块语法高亮器（GitHub 配色）。
@@ -978,13 +994,11 @@ class _PlainTextPreviewState extends State<PlainTextPreview> {
 }
 
 /// 行内代码构建器：为行内 `code` 绘制 GitHub 风格的浅灰圆角底，
-/// 与围栏代码块（走默认 `pre` 渲染路径 + [GitHubMarkdownStyle.syntaxHighlighter]）
-/// 区分。
+/// 与围栏代码块（由 [_CodeBlockBuilder] + [_MarkdownCodeBlock] 承担）区分。
 ///
-/// ⚠️ 不注册 `pre` builder（会破坏 flutter_markdown 的 `_inlines` 栈），
-/// 因此无法用进入/离开 `pre` 标记状态；改为通过 `code` 元素的 class
-/// （围栏代码块解析为 `pre > code[class=language-x]`，行内 code 无 class）
-/// 判断是否为围栏代码块内的 `code`。
+/// `code` 元素同时出现在两种位置，靠 class 区分（围栏代码块解析为
+/// `pre > code[class=language-x]`，行内 code 无 class）：围栏内的 `code`
+/// 直接返回 null，把内容留给外层 `pre` 构建器整体渲染。
 class _InlineCodeBuilder extends MarkdownElementBuilder {
   @override
   bool isBlockElement() => false;
@@ -996,8 +1010,7 @@ class _InlineCodeBuilder extends MarkdownElementBuilder {
     TextStyle? preferredStyle,
     TextStyle? parentStyle,
   ) {
-    // 围栏代码块内的 `code`（class=language-*）交由默认代码块渲染，
-    // 避免覆盖其内容。
+    // 围栏代码块内的 `code`（class=language-*）交给 `pre` 构建器整体渲染。
     if ((element.attributes['class'] ?? '').startsWith('language-')) {
       return null;
     }
@@ -1018,6 +1031,377 @@ class _InlineCodeBuilder extends MarkdownElementBuilder {
           color: git.codeInlineFg,
           fontFamily: 'monospace',
           fontSize: (preferredStyle?.fontSize ?? 14) * 0.85,
+        ),
+      ),
+    );
+  }
+}
+
+/// 围栏代码块构建器：把 `pre` 交给 [_MarkdownCodeBlock] 渲染
+/// （默认自动换行 + 右上角开关）。
+///
+/// **为什么自己接管**：flutter_markdown 的默认 `pre` 路径把代码塞进横向滚动的
+/// `SingleChildScrollView`（`builder.dart` 的 `visitText`），长行只能左右拖，
+/// 窄气泡里几乎读不了；而且整块就是一个滚动视图，也没有位置放开关。
+///
+/// ⚠️ 两个必须守住的点（均对照 flutter_markdown 0.7.7+1 的 `builder.dart` 验证）：
+/// 1. **必须同时覆写 [visitText]**：`pre` 登记成块级 builder 后，代码文本的
+///    `visitText` 会优先问 builder（`builder.dart:406-408`）。返回 null 时
+///    `pre` 的内联节点永远没有子 widget，而 `_addAnonymousBlockIfNeeded`
+///    只在「内联节点里已有子 widget」时才清空内联栈（`builder.dart:821-841`），
+///    于是 `build()` 末尾的 `assert(_inlines.isEmpty)`（`builder.dart:267`）崩；
+/// 2. 这里返回的 widget 会**整体替换**默认 `Column`，所以 [visitText] 给的占位
+///    widget 不会出现在页面上；但默认 `pre` 外层那个带底色 / 圆角 / 边框的
+///    `Container`（`builder.dart:545-550`）仍在，因此 [_MarkdownCodeBlock]
+///    只负责内边距与内容，**别再画一层底色**。
+class _CodeBlockBuilder extends MarkdownElementBuilder {
+  @override
+  bool isBlockElement() => true;
+
+  @override
+  Widget? visitText(md.Text text, TextStyle? preferredStyle) =>
+      const SizedBox.shrink();
+
+  @override
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final code = _trimTrailingNewline(element.textContent);
+    return _MarkdownCodeBlock(
+      // 用内容做 key：主题 / 窗口尺寸变化会让 flutter_markdown 重新解析并重建
+      // 整棵 widget 树，同一块代码仍应记住用户切过的换行开关。
+      // 每块代码各自独占一个 `pre` 容器，同内容的两块不会是同一父级的兄弟，
+      // 因此重复 key 不会触发「Duplicate keys」。
+      key: ValueKey<String>(code),
+      code: code,
+      language: _fenceLanguageOf(element),
+    );
+  }
+}
+
+/// 去掉代码块末尾那一个换行。
+///
+/// 与 flutter_markdown 默认路径的 `MarkdownBuilder.formatText` 同一口径：
+/// 不去掉的话块底会多出一行空行的高度。
+String _trimTrailingNewline(String code) =>
+    code.endsWith('\n') ? code.substring(0, code.length - 1) : code;
+
+/// 围栏 info string 里的语言名（`pre > code[class="language-dart"]` → `dart`）。
+String? _fenceLanguageOf(md.Element pre) {
+  for (final child in pre.children ?? const <md.Node>[]) {
+    if (child is! md.Element) continue;
+    final cls = child.attributes['class'] ?? '';
+    if (!cls.startsWith('language-')) continue;
+    final language = cls.substring('language-'.length).trim();
+    if (language.isNotEmpty) return language;
+  }
+  return null;
+}
+
+/// 给子级一个**确定的宽度**：有界时撑满（= 父级上限），无界时按内容自然宽度。
+///
+/// 为什么不能用现成写法（两条都试过，都会崩在真实调用链上）：
+/// - `LayoutBuilder` + `SizedBox(width: constraints.maxWidth)`：`LayoutBuilder`
+///   **拒绝回答 intrinsic 尺寸**（见 `layout_builder.dart` 的四个
+///   `computeXxxIntrinsic`），而用户气泡外层正是 `IntrinsicWidth`
+///   （见 `chat_bubble.dart`），用户消息里带围栏代码块就会直接抛异常；
+/// - `Row(mainAxisSize: MainAxisSize.max)` / `Align` / `SizedBox(width: ∞)`：
+///   有界约束下同样撑满，但宽度一旦无界（横向滚动、`Row` 里直接放预览）就会按
+///   无限宽布局而抛错。
+///
+/// 于是自己做一个：尺寸规则见 [_RenderFillBoundedWidth.performLayout]，
+/// intrinsic 尺寸全部原样转发给子级。子级**始终拿到确定宽度**，内部因此可以
+/// 放心用 `Row` + `Expanded` 这类「要有界」的排版。
+class _FillBoundedWidth extends SingleChildRenderObjectWidget {
+  const _FillBoundedWidth({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderFillBoundedWidth();
+}
+
+class _RenderFillBoundedWidth extends RenderShiftedBox {
+  _RenderFillBoundedWidth() : super(null);
+
+  @override
+  void performLayout() {
+    final RenderBox? child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      return;
+    }
+    final double width = _widthFor(child, constraints);
+    child.layout(
+      BoxConstraints(
+        minWidth: width,
+        maxWidth: width,
+        minHeight: constraints.minHeight,
+        maxHeight: constraints.maxHeight,
+      ),
+      parentUsesSize: true,
+    );
+    size = constraints.constrain(Size(width, child.size.height));
+    (child.parentData! as BoxParentData).offset = Offset.zero;
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final RenderBox? child = this.child;
+    if (child == null) return constraints.smallest;
+    final Size childSize = child.getDryLayout(constraints.loosen());
+    return constraints.constrain(
+      Size(_widthFor(child, constraints), childSize.height),
+    );
+  }
+
+  /// 有界取父级上限（撑满），无界取子级的自然宽度。
+  ///
+  /// 自然宽度用 intrinsic 量：无界场景（横向滚动里直接放预览）本来就意味着
+  /// 「不折行、按最长行排」，intrinsic 宽度正是这个语义；量不出有限值（子级里
+  /// 有无限宽的玩意）时退化成 0，由父级按无界处理，不会抛。
+  double _widthFor(RenderBox child, BoxConstraints constraints) {
+    if (constraints.hasBoundedWidth) return constraints.maxWidth;
+    final double natural = child.getMaxIntrinsicWidth(constraints.maxHeight);
+    return natural.isFinite ? natural : 0;
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) =>
+      child?.getMinIntrinsicWidth(height) ?? 0;
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      child?.getMaxIntrinsicWidth(height) ?? 0;
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      child?.getMinIntrinsicHeight(width) ?? 0;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      child?.getMaxIntrinsicHeight(width) ?? 0;
+}
+
+/// 围栏代码块：默认**自动换行**，右上角开关切换「不换行」（横向滚动）。
+///
+/// 排版要点：
+/// - **撑满可用宽度**：换行后的代码要按气泡宽度排版，开关也才能稳定落在块的
+///   右上角（撑满方式与原因见 [_FillBoundedWidth]，它同时保证内部可以安全使用
+///   `Expanded`）；
+/// - 标题行（语言名 + 开关）高矮跟随文字与缩放，不写死高度；
+/// - 底色 / 圆角 / 边框来自 flutter_markdown 默认的 `pre` 容器（见
+///   [_CodeBlockBuilder]），这里只补内边距；
+/// - 代码着色结果按（内容 + 配色）缓存：切开关、悬停都只重排、不重跑高亮正则。
+class _MarkdownCodeBlock extends StatefulWidget {
+  const _MarkdownCodeBlock({
+    super.key,
+    required this.code,
+    this.language,
+  });
+
+  /// 代码原文（已去掉末尾那一个换行）。
+  final String code;
+
+  /// 围栏 info string 的语言名（无语言时为 null，此时标题行只有开关）。
+  final String? language;
+
+  @override
+  State<_MarkdownCodeBlock> createState() => _MarkdownCodeBlockState();
+}
+
+class _MarkdownCodeBlockState extends State<_MarkdownCodeBlock> {
+  /// 是否自动换行（默认开）。只在本块生命周期内记忆，不落库、不跨消息共享。
+  bool _wrap = true;
+
+  /// 「不换行」模式下代码的横向滚动控制器（`SingleChildScrollView` 与
+  /// `Scrollbar` 共用；换行状态下不挂任何滚动视图）。
+  final ScrollController _horizontalScroll = ScrollController();
+
+  // 着色缓存：内容与配色都没变就复用。
+  TextSpan? _codeSpan;
+  String? _codeSpanSource;
+  GitHubPalette? _codeSpanPalette;
+
+  @override
+  void dispose() {
+    _horizontalScroll.dispose();
+    super.dispose();
+  }
+
+  /// 代码的语法着色结果（带缓存，见类文档）。
+  TextSpan _spanFor(GitHubPalette palette) {
+    final cached = _codeSpan;
+    if (cached != null &&
+        identical(_codeSpanPalette, palette) &&
+        _codeSpanSource == widget.code) {
+      return cached;
+    }
+    _codeSpanPalette = palette;
+    _codeSpanSource = widget.code;
+    return _codeSpan =
+        GitHubMarkdownStyle.syntaxHighlighter(context).format(widget.code);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final git = GitHubPalette.of(context);
+    final span = _spanFor(git);
+    return _FillBoundedWidth(
+      child: Padding(
+        padding: GitHubMarkdownStyle.codeBlockPadding,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildHeader(git),
+            if (widget.code.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              _buildCode(span),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 标题行：左侧语言名（有围栏 info string 才显示），右侧换行开关。
+  ///
+  /// 宽度由 [_FillBoundedWidth] 保证确定，`Expanded` / `Spacer` 因此可以安全地
+  /// 把开关推到右端（无界宽度下 `Row` 遇到非零 flex 会直接抛）。
+  Widget _buildHeader(GitHubPalette git) {
+    final language = widget.language;
+    return Row(
+      children: [
+        if (language == null)
+          const Spacer()
+        else
+          Expanded(
+            child: Text(
+              language,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 11,
+                height: 1.2,
+                color: git.muted,
+              ),
+            ),
+          ),
+        const SizedBox(width: 8),
+        _CodeWrapToggle(
+          wrapEnabled: _wrap,
+          palette: git,
+          onPressed: () => setState(() => _wrap = !_wrap),
+        ),
+      ],
+    );
+  }
+
+  /// 代码正文：换行 = 普通 `Text`（外层 `SelectionArea` 照常可选中）；
+  /// 不换行 = 横向滚动 + 滚动条（长行能拖时给个提示）。
+  Widget _buildCode(TextSpan span) {
+    if (_wrap) {
+      return Text.rich(span, softWrap: true);
+    }
+    return Scrollbar(
+      controller: _horizontalScroll,
+      child: SingleChildScrollView(
+        controller: _horizontalScroll,
+        scrollDirection: Axis.horizontal,
+        child: Text.rich(span, softWrap: false),
+      ),
+    );
+  }
+}
+
+/// 代码块右上角的「自动换行」开关。
+///
+/// 单独成 widget 是为了把悬停高亮引起的重建**限制在这颗按钮**里：代码块可能
+/// 很长，鼠标划过时不该连带重排整段代码。
+///
+/// 状态用图标 + 文字一起表达（`换行` / `不换行`），触屏上没有悬停也读得懂；
+/// tooltip 再补一句「点一下会怎样」。
+class _CodeWrapToggle extends StatefulWidget {
+  const _CodeWrapToggle({
+    required this.wrapEnabled,
+    required this.palette,
+    required this.onPressed,
+  });
+
+  /// 当前是否自动换行。
+  final bool wrapEnabled;
+
+  /// 代码块配色（与代码正文同源）。
+  final GitHubPalette palette;
+
+  /// 点击切换。
+  final VoidCallback onPressed;
+
+  @override
+  State<_CodeWrapToggle> createState() => _CodeWrapToggleState();
+}
+
+class _CodeWrapToggleState extends State<_CodeWrapToggle> {
+  bool _hovered = false;
+
+  void _setHovered(bool value) {
+    if (_hovered == value) return;
+    setState(() => _hovered = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final git = widget.palette;
+    final enabled = widget.wrapEnabled;
+    // 悬停时从「次要灰」提亮到代码正文色，指示这是一颗可点的控件。
+    final fg = _hovered ? git.codeBlockFg : git.muted;
+    return Tooltip(
+      message: enabled ? '自动换行：开（点击关闭）' : '自动换行：关（点击开启）',
+      waitDuration: const Duration(milliseconds: 400),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => _setHovered(true),
+        onExit: (_) => _setHovered(false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOut,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+            decoration: BoxDecoration(
+              // 底色与代码块同色 + 一道细边：像 GitHub 浮在代码块上的小按钮，
+              // 一眼能看出是控件，而不是一行说明文字。
+              color: _hovered
+                  ? git.muted.withValues(alpha: 0.14)
+                  : git.codeBlockBg,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(
+                color: _hovered
+                    ? git.muted.withValues(alpha: 0.45)
+                    : git.codeBlockBorder,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  enabled ? Icons.wrap_text : Icons.subject,
+                  size: 13,
+                  color: fg,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  enabled ? '换行' : '不换行',
+                  style: TextStyle(fontSize: 11, height: 1.1, color: fg),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

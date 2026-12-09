@@ -10,6 +10,20 @@ Widget _wrap(Widget child) => MaterialApp(
       home: Scaffold(body: SingleChildScrollView(child: child)),
     );
 
+/// 代码正文对应的 `Text`（`Text.rich` 的纯文本含 [needle]）。
+Finder _codeTextFinder(String needle) => find.byWidgetPredicate(
+      (w) => w is Text && (w.textSpan?.toPlainText() ?? '').contains(needle),
+    );
+
+Text _codeText(WidgetTester tester, String needle) =>
+    tester.widget<Text>(_codeTextFinder(needle));
+
+/// 页面上的**横向**滚动视图：只有代码块切到「不换行」时才存在
+/// （`_wrap` 自身的竖向滚动视图不算）。
+final Finder _horizontalScrollView = find.byWidgetPredicate(
+  (w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal,
+);
+
 /// 遍历所有 RichText 的 TextSpan，找到文本为 [text] 的 span 并返回其样式。
 ///
 /// flutter_markdown 的标题/正文样式位于具体 TextSpan 上（而非根 span），
@@ -511,5 +525,233 @@ void main() {
 
     expect(find.byType(MarkdownBody), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  group('围栏代码块：默认自动换行 + 右上角开关', () {
+    const String fence = '```dart\nfinal x = 1; // 注释\n```';
+
+    testWidgets('默认自动换行，标题行显示语言名与开关', (tester) async {
+      await tester.pumpWidget(_wrap(const MarkdownPreview(data: fence)));
+      await tester.pumpAndSettle();
+
+      // 代码正文是普通文本（可被外层 SelectionArea 选中），且默认换行。
+      final code = _codeText(tester, 'final x = 1;');
+      expect(code.softWrap, isTrue, reason: '默认开启自动换行');
+      expect(_horizontalScrollView, findsNothing, reason: '换行模式不该有横向滚动');
+      // 右上角开关（默认「换行」）。
+      expect(find.text('换行'), findsOneWidget);
+      expect(find.text('不换行'), findsNothing);
+      expect(find.byIcon(Icons.wrap_text), findsOneWidget);
+      // 语言名来自围栏 info string。
+      expect(find.text('dart'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('点开关切到不换行（横向滚动），再点回来', (tester) async {
+      await tester.pumpWidget(_wrap(const MarkdownPreview(data: fence)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('换行'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('不换行'), findsOneWidget);
+      expect(_codeText(tester, 'final x = 1;').softWrap, isFalse);
+      expect(_horizontalScrollView, findsOneWidget);
+      expect(find.byIcon(Icons.subject), findsOneWidget);
+
+      await tester.tap(find.text('不换行'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('换行'), findsOneWidget);
+      expect(_codeText(tester, 'final x = 1;').softWrap, isTrue);
+      expect(_horizontalScrollView, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('长行按块宽折行，不撑破气泡', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: NarrChatTheme.light,
+          home: const Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 260,
+                child: MarkdownPreview(
+                  data: '```\n'
+                      '这一行非常非常长，中间没有换行也没有足够的空格，必须靠自动换行'
+                      '折成多行才放得下，否则就会横着撑出气泡边界。\n'
+                      '```',
+                  base: TextStyle(fontSize: 14),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final size = tester.getSize(_codeTextFinder('这一行非常非常长'));
+      expect(size.width, lessThanOrEqualTo(260), reason: '文本宽度不得超过块宽');
+      expect(size.height, greaterThan(20), reason: '长行被折成多行（单行高约 18）');
+      expect(_horizontalScrollView, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('每块的开关各管各的，互不影响', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          const MarkdownPreview(
+            data: '```dart\nfirst();\n```\n\n```dart\nsecond();\n```',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('换行'), findsNWidgets(2));
+
+      await tester.tap(find.text('换行').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('不换行'), findsOneWidget);
+      expect(find.text('换行'), findsOneWidget);
+      expect(_codeText(tester, 'first();').softWrap, isFalse);
+      expect(_codeText(tester, 'second();').softWrap, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('两块内容完全相同的代码块并存（同一 key 不成兄弟）', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          const MarkdownPreview(data: '```\na();\n```\n\n```\na();\n```'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(_codeTextFinder('a();'), findsNWidgets(2));
+      expect(find.text('换行'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('主题切换（整棵 md 重新解析）后仍记住该块的开关', (tester) async {
+      await tester.pumpWidget(_wrap(const MarkdownPreview(data: fence)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('换行'));
+      await tester.pumpAndSettle();
+      expect(find.text('不换行'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: NarrChatTheme.dark,
+          home: const Scaffold(
+            body: SingleChildScrollView(child: MarkdownPreview(data: fence)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('不换行'),
+        findsOneWidget,
+        reason: '重新解析后按内容 key 命中同一块，开关状态不该被重置',
+      );
+      expect(_codeText(tester, 'final x = 1;').softWrap, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('未闭合围栏（流式生成中）同样可换行、可切换', (tester) async {
+      await tester.pumpWidget(
+        _wrap(const MarkdownPreview(data: '```dart\nfinal x = 1;')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(_codeText(tester, 'final x = 1;').softWrap, isTrue);
+      await tester.tap(find.text('换行'));
+      await tester.pumpAndSettle();
+      expect(find.text('不换行'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('空围栏：只有开关、不渲染正文，也不崩', (tester) async {
+      await tester.pumpWidget(
+        _wrap(const MarkdownPreview(data: '~~~\n~~~\n\n正文')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('正文'), findsOneWidget);
+      expect(find.text('换行'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('用户气泡的 IntrinsicWidth 下照常渲染（intrinsic 尺寸不崩）',
+        (tester) async {
+      // 用户气泡外层是 `IntrinsicWidth`（chat_bubble.dart）；代码块若用
+      // `LayoutBuilder` 撑宽，会在这里因「拒绝回答 intrinsic」直接抛异常。
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: NarrChatTheme.light,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              child: IntrinsicWidth(
+                child: MarkdownPreview(data: fence),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(_codeText(tester, 'final x = 1;').softWrap, isTrue);
+      expect(find.text('换行'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('无界宽度（横向滚动里）下照常渲染', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: NarrChatTheme.light,
+          home: const Scaffold(
+            body: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: MarkdownPreview(data: fence),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(_codeText(tester, 'final x = 1;').softWrap, isTrue);
+      // 不换行模式在无界宽度下同样可用（内部横向滚动）。
+      await tester.tap(find.text('换行'));
+      await tester.pumpAndSettle();
+      expect(find.text('不换行'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('最大字号档（+45%）下顶栏与代码都不溢出', (tester) async {
+      // 顶栏高度不写死，跟着字号缩放走（写死会在放大字号时压掉文字）。
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: NarrChatTheme.light,
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(1.45)),
+              child: const Scaffold(
+                body: SingleChildScrollView(
+                  child: SizedBox(
+                    width: 300,
+                    child: MarkdownPreview(data: fence),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('换行'), findsOneWidget);
+      expect(_codeText(tester, 'final x = 1;').softWrap, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

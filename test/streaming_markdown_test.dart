@@ -251,6 +251,33 @@ void main() {
     expect(find.byType(MarkdownBody), findsNothing);
   });
 
+  testWidgets('生成中的围栏代码块：默认换行，右上角开关可用', (tester) async {
+    // 围栏未闭合：切分函数把整块留在尾部残块，按代码块（pre）渲染。
+    final data = await _pump(tester, '说明：\n\n```dart\nfinal x = 1;\n');
+    expect(_previews(tester).length, 2, reason: '一段已封闭 + 尾部未闭合围栏');
+
+    final code = tester.widget<Text>(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Text &&
+            (w.textSpan?.toPlainText() ?? '').contains('final x = 1;'),
+      ),
+    );
+    expect(code.softWrap, isTrue, reason: '流式渲染与整段预览同一套代码块');
+    expect(find.text('换行'), findsOneWidget);
+
+    await tester.tap(find.text('换行'));
+    await tester.pumpAndSettle();
+    expect(find.text('不换行'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 后续增量仍按代码块渲染（不因重解析丢掉开关所在的那一块）。
+    data.value = '说明：\n\n```dart\nfinal x = 1;\nfinal y = 2;';
+    await tester.pumpAndSettle();
+    expect(find.textContaining('final y = 2;'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('base 变化（主题切换）后冻结块以新样式重建', (tester) async {
     final data = ValueNotifier<String>('第一段。\n\n第二段。\n\n第三段');
     addTearDown(data.dispose);
