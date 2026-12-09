@@ -1,9 +1,16 @@
 # 第三版 system 提示词（v3）
 
-> **文档定位**：v3 **system 侧**的评审真源——改文案先改这里，再同步到 `prompt_v3_sections.dart`。
+> **文档定位**：v3 **system 侧**的评审真源——改中文文案先改这里，再同步到
+> `prompt_v3_sections.dart`；英文版是 `prompt_v3_sections_en.dart`，逐模块对应，
+> 规则见 `docs/prompt_language.md`。
 > **配套文档**：上下文（本轮 user 消息 / 历史 messages / Agent 回合指令）见
 > `docs/prompt_v3_context.md`；取用接口见 `docs/prompt_v3_interface.md`。
 > **适用版本**：v3.1.0（v2 已归档到 `docs/old/ai_prompt_v2.md`）。
+
+> **英文模式**：本文件的 8 模块、模块顺序、空块删除与 `mustReverse` 结构在英文版中
+> 完全不变；只把**说明文字**换成英文。输出区块标题、记忆模板占位符等协议记号
+> 在两种语言中共用中文（清单见 `docs/prompt_language.md` §四）。改完中文模板后
+> 必须同步英文版，测试见 `test/prompt_english_test.dart`。
 
 v2 把整段 system 当一个大字符串拼；v3 改成**按模块切分注入**——借 DeepSeek Harness 的做法：
 system 由若干带顺序的模块拼起来，谁产出的信息谁注入，空模块干脆不出现，最后统一用空行串成一段。
@@ -329,7 +336,8 @@ must-: {mod3}{mod2}{mod1}{text段1}
 
 ## 四、变量表
 
-真源是 `prompt_v3_sections.dart` 的常量；这里只列"哪个位置插什么"。
+真源是 `prompt_v3_sections.dart` 的常量（英文版 `prompt_v3_sections_en.dart` 一一对应）；
+这里只列"哪个位置插什么"。
 
 | 变量 | 插在哪 | 来源 |
 |---|---|---|
@@ -380,9 +388,11 @@ user 侧的占位符（`{轮次}` / `{上轮时间}` / `{此轮时间}` / `{用�
   为避免模型把占位词当内容写进输出，角色状态的两个子模块里点名了禁止使用的字样
   （「不变」「同上」「照旧」「无变化」「无新增」）——它们只作反面清单，不构成设定示例。
 - **准确的书面语**：注入文案一律使用书面语——表述精确、术语统一、句式完整；**只有 must 段1 的
-  模型人设**保留口语化与撒娇口吻，其余文案一律不用语气词。英文只留工具名（`narrchat_*`）、
+  模型人设**保留口语化与撒娇口吻，其余文案一律不用语气词。中文版只留工具名（`narrchat_*`）、
   状态块标签（`<worldState>` / `<memorySummary>`）、`op` 取值与
-  `[State-maintenance turn]` 回合标记。
+  `[State-maintenance turn]` 回合标记。英文版把成句说明全部翻成英文，只保留同一批工具名 /
+  标签 / `op` 值与协议记号；`【】` 包裹角色类别名、user 侧边界标记在英文版改为
+  `[User input]` / `[End of user input]`，输出标题与 `{}` 占位符不变。
 - **不约束思考链**：不限思考语言、写法与长度，也不要求把思考写出来；但功能性步骤照旧必须
   完成（该读的历史要读、该先定的大纲要定、该按的顺序不许跳）。
 
@@ -500,10 +510,12 @@ Mod 的文笔块（`# 文笔要求与参考段落：`）算作「文笔要求」
 
 | 文件 | 职责 |
 |---|---|
-| `lib/services/prompt_v3_sections.dart` | **system 文案**：固定行、8 个模块与各块的文本、must 的段、模式契约、记忆格式与合并、工具指南条目 |
+| `lib/services/prompt_v3_sections.dart` | **system 中文文案**：固定行、8 个模块与各块的文本、must 的段、模式契约、记忆格式与合并、工具指南条目 |
+| `lib/services/prompt_v3_sections_en.dart` | **system 英文文案** + `PromptV3BuildEn`（结构与中文版一致） |
 | `lib/services/prompt_v3_build.dart` | **system 拼合**：按序取模块、空模块删除、空行 join、`must-` 逆序；只依赖纯 Dart |
 | `lib/services/prompt_v3_context.dart` | **上下文**：本轮 user 消息与 Agent 回合指令的文案 + 拼装（见 `docs/prompt_v3_context.md`） |
-| `lib/services/prompt_v3_tools.dart` | 工具清单（沿用 v2 的 `listPromptTools` 路由，不重写） |
+| `lib/services/prompt_v3_context_en.dart` | 上下文的英文实现（成分顺序 / 分隔 / 空段删除一致） |
+| `lib/services/prompt_v3_tools.dart` | 工具清单（沿用 v2 的 `listPromptTools` 路由，不重写；`language` 透传） |
 | `lib/services/prompt_tool_names.dart` | 工具名字投影（纯 Dart）：`toolNames` 与工具实例同源，供拼 system 之前调用 |
 | `lib/services/agent/state/state_edit_rules.dart` | 状态编辑器的**文本编辑规则**单一真源（`op` 语义、锚点与事务口径、system 契约的 `op` 列表行）；世界 / 历史共用，角色栏暂不并入 |
 | `lib/services/prompt_text_format.dart` | 拼装纯函数（多行保留 / 单行折叠 / 段间空行），文案层共用 |
@@ -564,6 +576,8 @@ return modules.map((m) => m.text).join('\n\n'); // system()
    以及 user 消息里那句（见上下文文档）；
 8. Mod 五个通道各就各位：最高优先约束进 must 段2~n、通用约束进 extra、设定进 setting、文笔进 writing、
    世界书进 setting 的世界书块；除 extra 外都不带标题、不标 Mod 字样；
-9. 改完同步 `prompt_v3_sections.dart`（上下文改动同步 `prompt_v3_context.dart`），并跑
-   `flutter test`；
+9. 改完同步 `prompt_v3_sections.dart` 与 `prompt_v3_sections_en.dart`（上下文改动同步
+   `prompt_v3_context.dart` / `prompt_v3_context_en.dart`），并跑 `flutter test`；
 10. 注入文案使用**准确的书面语**：仅在模型人设部分用语气词与撒娇口吻，术语与占位符写法保持统一。
+11. 英文版只换说明文字，不换模块顺序、空块规则、`mustReverse` 结构、协议标题与记忆占位符；
+   跑 `test/prompt_english_test.dart` 确认协议记号之外无中文。

@@ -17,10 +17,12 @@
 /// `agent_state_working_copy.dart` 的 `applyEdits`，本文件只描述口径。
 library;
 
+import '../../../models/prompt_language.dart';
+
 /// 一条 `op` 的语义：`op` 取值 + 一句话说明。
 typedef StateEditOpRule = ({String op, String meaning});
 
-/// 编辑器的全部 `op` 取值（顺序即提示词里的枚举顺序）。
+/// 编辑器的全部 `op` 取值（顺序即提示词里的枚举顺序；中文版）。
 const List<StateEditOpRule> kStateEditOps = [
   (op: 'append', meaning: '在栏目末尾追加'),
   (op: 'set', meaning: '把 `before` 对应内容替换为 `newLine`'),
@@ -30,11 +32,54 @@ const List<StateEditOpRule> kStateEditOps = [
   (op: 'reset', meaning: '整栏重写，仅用于空栏目或明确重排'),
 ];
 
+/// 英文版 `op` 语义（顺序与 [kStateEditOps] 完全一致）。
+const List<StateEditOpRule> kStateEditOpsEn = [
+  (op: 'append', meaning: 'append to the end of the section'),
+  (
+    op: 'set',
+    meaning: 'replace the content matched by `before` with `newLine`',
+  ),
+  (op: 'insertAfter', meaning: 'insert `newLine` after `before`'),
+  (op: 'delete', meaning: 'delete the content matched by `before`'),
+  (
+    op: 'noChange',
+    meaning:
+        'declare no change in this section this round; a non-empty '
+        '`reason` is required (last resort)',
+  ),
+  (
+    op: 'reset',
+    meaning:
+        'rewrite the whole section; only for empty sections or an '
+        'explicit reorder',
+  ),
+];
+
+/// 按语言取 `op` 规则。
+List<StateEditOpRule> stateEditOpsFor(PromptLanguage language) =>
+    language.isEnglish ? kStateEditOpsEn : kStateEditOps;
+
 /// 工具 `description` 的**共用规则段**（世界 / 历史两个编辑器各拼一次）。
 ///
 /// [readToolName] 是该栏目**配套读取器**的工具名：锚点只能来自它，失败回传的
 /// 也是该栏目全文——两句话都必须点名，否则模型会跨栏抄锚点。
-String stateEditRuleText({required String readToolName}) {
+String stateEditRuleText({
+  required String readToolName,
+  PromptLanguage language = PromptLanguage.zh,
+}) {
+  if (language.isEnglish) {
+    final ops = kStateEditOpsEn
+        .map((rule) => '`${rule.op}` (${rule.meaning})')
+        .join(' / ');
+    return 'Submit only the changed lines; untouched lines are preserved '
+        'byte-for-byte, and **never recopy the whole section**. Locate by '
+        'exact source anchor, **never count line numbers**: `before` must be '
+        'copied verbatim from the result of $readToolName (join consecutive '
+        'lines with `\\n`; a unique match is required, and on miss the full '
+        'current section is returned so you can re-anchor). `edits` may '
+        'contain several `op`s (each is one change); they are applied in '
+        'order and are **all-or-nothing per section**: $ops.';
+  }
   final ops = kStateEditOps
       .map((rule) => '`${rule.op}`（${rule.meaning}）')
       .join(' / ');
@@ -45,14 +90,22 @@ String stateEditRuleText({required String readToolName}) {
       '**要么全部成功、要么整栏不提交**：$ops。';
 }
 
-/// system `# 状态工具契约：` 里的 `op` 子列表行（两空格缩进，与 [kStateEditOps]
-/// 同源；最后一行用句号收尾）。
-List<String> stateEditContractOpLines() {
+/// system `# 状态工具契约：` 里的 `op` 子列表行（两空格缩进，与规则同源；
+/// 最后一行用句号收尾）。
+List<String> stateEditContractOpLines({
+  PromptLanguage language = PromptLanguage.zh,
+}) {
+  final rules = stateEditOpsFor(language);
   final lines = <String>[];
-  for (var i = 0; i < kStateEditOps.length; i++) {
-    final rule = kStateEditOps[i];
-    final end = i == kStateEditOps.length - 1 ? '。' : '；';
-    lines.add('  - `${rule.op}`：${rule.meaning}$end');
+  for (var i = 0; i < rules.length; i++) {
+    final rule = rules[i];
+    final end = i == rules.length - 1
+        ? (language.isEnglish ? '.' : '。')
+        : (language.isEnglish ? ';' : '；');
+    lines.add(
+      '  - `${rule.op}`${language.isEnglish ? ': ' : '：'}'
+      '${rule.meaning}$end',
+    );
   }
   return lines;
 }

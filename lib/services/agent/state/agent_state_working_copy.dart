@@ -1,3 +1,4 @@
+import '../../../models/prompt_language.dart';
 import '../../../models/round.dart';
 import '../../../utils/memory_entry_format.dart';
 import 'state_tool_names.dart';
@@ -12,29 +13,39 @@ enum AgentStateSection {
   memorySummary;
 
   String get id => switch (this) {
-        AgentStateSection.worldState => 'worldState',
-        AgentStateSection.memorySummary => 'memorySummary',
-      };
+    AgentStateSection.worldState => 'worldState',
+    AgentStateSection.memorySummary => 'memorySummary',
+  };
 
   String get label => switch (this) {
-        AgentStateSection.worldState => '世界状态',
-        AgentStateSection.memorySummary => '记忆总结',
-      };
+    AgentStateSection.worldState => '世界状态',
+    AgentStateSection.memorySummary => '记忆总结',
+  };
+
+  /// 模型面向的栏目名（英文模式下给英文；中文模式与 [label] 一致）。
+  ///
+  /// 仅用于说明文字；状态块标签 `<worldState>` / `<memorySummary>` 与提示词
+  /// 标题仍用中文协议记号。
+  String modelLabel(PromptLanguage language) => switch (this) {
+    AgentStateSection.worldState => language.isEnglish ? 'World state' : label,
+    AgentStateSection.memorySummary =>
+      language.isEnglish ? 'Memory summary' : label,
+  };
 
   /// 快照块标签（与 [id] 同义，单独留出以便渲染格式将来调整时解耦）。
   String get tag => id;
 
   /// 本栏目的读取器工具名（映射的唯一真源；提示词与工具注册共用）。
   String get readToolName => switch (this) {
-        AgentStateSection.worldState => kReadWorldStateToolName,
-        AgentStateSection.memorySummary => kReadHistoryToolName,
-      };
+    AgentStateSection.worldState => kReadWorldStateToolName,
+    AgentStateSection.memorySummary => kReadHistoryToolName,
+  };
 
   /// 本栏目的编辑器工具名。
   String get editToolName => switch (this) {
-        AgentStateSection.worldState => kEditWorldStateToolName,
-        AgentStateSection.memorySummary => kEditHistoryToolName,
-      };
+    AgentStateSection.worldState => kEditWorldStateToolName,
+    AgentStateSection.memorySummary => kEditHistoryToolName,
+  };
 
   static AgentStateSection? parse(String? raw) {
     for (final s in AgentStateSection.values) {
@@ -125,13 +136,19 @@ class AgentStateWorkingCopy {
   AgentStateWorkingCopy({
     required this.roundIndex,
     Round? lastRound,
-  })  : worldState = lastRound?.worldState ?? '',
-        memorySummary = lastRound?.memorySummary ?? '',
-        currentTime = lastRound?.currentTime ?? '',
-        baseWorldState = lastRound?.worldState ?? '',
-        baseMemorySummary = lastRound?.memorySummary ?? '';
+    this.language = PromptLanguage.zh,
+  }) : worldState = lastRound?.worldState ?? '',
+       memorySummary = lastRound?.memorySummary ?? '',
+       currentTime = lastRound?.currentTime ?? '',
+       baseWorldState = lastRound?.worldState ?? '',
+       baseMemorySummary = lastRound?.memorySummary ?? '';
 
   final int roundIndex;
+
+  /// 模型面向反馈的语言（默认中文）。
+  ///
+  /// 只影响本工作副本生成的说明 / 报错文字；状态正文本身是用户数据，原样保留。
+  final PromptLanguage language;
 
   String worldState;
   String memorySummary;
@@ -153,14 +170,14 @@ class AgentStateWorkingCopy {
   final Set<AgentStateSection> failedSections = {};
 
   String sectionText(AgentStateSection section) => switch (section) {
-        AgentStateSection.worldState => worldState,
-        AgentStateSection.memorySummary => memorySummary,
-      };
+    AgentStateSection.worldState => worldState,
+    AgentStateSection.memorySummary => memorySummary,
+  };
 
   String sectionBaseText(AgentStateSection section) => switch (section) {
-        AgentStateSection.worldState => baseWorldState,
-        AgentStateSection.memorySummary => baseMemorySummary,
-      };
+    AgentStateSection.worldState => baseWorldState,
+    AgentStateSection.memorySummary => baseMemorySummary,
+  };
 
   void _setSection(AgentStateSection section, String value) {
     switch (section) {
@@ -182,19 +199,28 @@ class AgentStateWorkingCopy {
   /// 只渲染被请求的那一栏：读取工具按栏目拆分后，上下文里不该出现模型没有
   /// 请求的其它栏目（省 token，也让「锚点来自哪一栏」的对应关系唯一）。
   String renderSection(AgentStateSection section) => _renderSections(
-        roundIndex: roundIndex,
-        sections: {section: sectionText(section)},
-      );
+    roundIndex: roundIndex,
+    sections: {section: sectionText(section)},
+    language: language,
+  );
 
   /// 渲染 [sections] 中列出的栏目（顺序按 [AgentStateSection] 声明顺序稳定）。
   static String _renderSections({
     required int roundIndex,
     required Map<AgentStateSection, String> sections,
+    required PromptLanguage language,
   }) {
     final buf = StringBuffer();
     buf.writeln('<<<NARRCHAT_STATE round=$roundIndex>>>');
-    buf.writeln('这是应用侧状态真值（刚读取回来的）。`before` 锚点必须从本块'
-        '逐字复制；**禁止**把本块重复输出到回复里（它是输入，不是输出格式）。');
+    buf.writeln(
+      language.isEnglish
+          ? 'This is the app-side state of truth (just read back). The '
+                '`before` anchor must be copied verbatim from this block; '
+                '**do not** output this block again in the reply (it is input, '
+                'not an output format).'
+          : '这是应用侧状态真值（刚读取回来的）。`before` 锚点必须从本块'
+                '逐字复制；**禁止**把本块重复输出到回复里（它是输入，不是输出格式）。',
+    );
     for (final s in AgentStateSection.values) {
       if (!sections.containsKey(s)) continue;
       final text = sections[s] ?? '';
@@ -221,37 +247,57 @@ class AgentStateWorkingCopy {
     AgentStateSection section,
     List<AgentLineEdit> edits,
   ) {
+    final label = section.modelLabel(language);
     if (edits.isEmpty) {
-      return _fail(section, '${section.label}：edits 不能为空。');
+      return _fail(
+        section,
+        language.isEnglish
+            ? '$label: edits must not be empty.'
+            : '$label：edits 不能为空。',
+      );
     }
     if (edits.every((e) => e.op == 'noChange')) {
       if (section == AgentStateSection.memorySummary) {
         return _fail(
           section,
-          '${section.label}每轮必须补充本轮条目，不能声明 noChange；'
-          '请用 op=append 追加 `$kMemoryEntryFormat`'
-          '（{轮次} = $roundIndex）。',
+          language.isEnglish
+              ? '$label must add this round\'s entry each round and cannot '
+                    'declare noChange; use op=append to append '
+                    '`$kMemoryEntryFormat` (round = $roundIndex).'
+              : '$label每轮必须补充本轮条目，不能声明 noChange；'
+                    '请用 op=append 追加 `$kMemoryEntryFormat`'
+                    '（{轮次} = $roundIndex）。',
         );
       }
-      final reason = edits.map((e) => e.reason.trim()).firstWhere(
-            (r) => r.isNotEmpty,
-            orElse: () => '',
-          );
+      final reason = edits
+          .map((e) => e.reason.trim())
+          .firstWhere((r) => r.isNotEmpty, orElse: () => '');
       if (reason.isEmpty) {
         return _fail(
           section,
-          '${section.label}：op=noChange 必须给出 reason（一句话说明为何本轮'
-          '确实无变化）。若本轮剧情涉及该栏目内容变化，请改用 op=set / '
-          'op=append 更新对应行。',
+          language.isEnglish
+              ? '$label: op=noChange requires a reason (one sentence '
+                    'explaining why this section truly did not change this '
+                    'round). If the plot changed this section, use op=set / '
+                    'op=append instead.'
+              : '$label：op=noChange 必须给出 reason（一句话说明为何本轮'
+                    '确实无变化）。若本轮剧情涉及该栏目内容变化，请改用 '
+                    'op=set / op=append 更新对应行。',
         );
       }
       touchedSections.add(section);
       declaredUnchanged[section] = reason;
       return StateLineResult(
         applied: true,
-        message: '${section.label}：本轮无变化（${_clip(reason, 40)}）',
-        detail: '${section.label}：已记录本轮无变化（reason=$reason）。'
-            '如后续帧需要修改该栏目，锚点仍从状态快照块复制。',
+        message: language.isEnglish
+            ? '$label: no change this round (${_clip(reason, 40)})'
+            : '$label：本轮无变化（${_clip(reason, 40)}）',
+        detail: language.isEnglish
+            ? '$label: recorded no change this round (reason=$reason). '
+                  'If a later frame needs to modify this section, copy the '
+                  'anchor from the state snapshot block as usual.'
+            : '$label：已记录本轮无变化（reason=$reason）。'
+                  '如后续帧需要修改该栏目，锚点仍从状态快照块复制。',
       );
     }
     final lines = <String>[...sectionText(section).split('\n')];
@@ -260,7 +306,10 @@ class AgentStateWorkingCopy {
         _applyOne(section, lines, edit);
       }
     } on StateEditException catch (e) {
-      return _fail(section, '${section.label}：${e.message}');
+      return _fail(
+        section,
+        language.isEnglish ? '$label: ${e.message}' : '$label：${e.message}',
+      );
     }
     final result = _join(lines);
     if (section == AgentStateSection.memorySummary) {
@@ -268,17 +317,27 @@ class AgentStateWorkingCopy {
       if (count == 0) {
         return _fail(
           section,
-          '${section.label}变更后必须包含本轮（第 $roundIndex 轮）条目，'
-          '格式：`$kMemoryEntryFormat`；'
-          '追加条目请用 op=append（自动追加到栏目末尾）。',
+          language.isEnglish
+              ? '$label must contain this round\'s entry (round $roundIndex) '
+                    'after the change; format: `$kMemoryEntryFormat`. Use '
+                    'op=append to append an entry (it is appended to the end '
+                    'of the section).'
+              : '$label变更后必须包含本轮（第 $roundIndex 轮）条目，'
+                    '格式：`$kMemoryEntryFormat`；'
+                    '追加条目请用 op=append（自动追加到栏目末尾）。',
         );
       }
       if (count > 1) {
         return _fail(
           section,
-          '${section.label}中本轮（第 $roundIndex 轮）条目出现 $count 条：'
-          '每轮**恰好一条**。请删除多余条目（op=delete 锚定重复行），'
-          '或用 op=set 把它们合并为一行；不要再次 op=append。',
+          language.isEnglish
+              ? '$label contains $count entries for this round (round '
+                    '$roundIndex): **exactly one** is required. Delete the '
+                    'extra entries (op=delete with duplicate lines) or merge '
+                    'them into one line with op=set; do not append again.'
+              : '$label中本轮（第 $roundIndex 轮）条目出现 $count 条：'
+                    '每轮**恰好一条**。请删除多余条目（op=delete 锚定重复行），'
+                    '或用 op=set 把它们合并为一行；不要再次 op=append。',
         );
       }
     }
@@ -288,12 +347,18 @@ class AgentStateWorkingCopy {
     failedSections.remove(section);
     return StateLineResult(
       applied: true,
-      message: '${section.label}已更新（${edits.length} 条编辑）',
+      message: language.isEnglish
+          ? '$label updated (${edits.length} edits)'
+          : '$label已更新（${edits.length} 条编辑）',
       // 回传该栏目当前全文：同轮后续帧的锚点必须打在**已改过**的文本上，
       // 否则会出现「锚点未命中 → 修复 → reset 兜底」的无谓循环。
-      detail: '${section.label}已更新（${edits.length} 条编辑）。'
-          '当前全文（后续锚点请从这里逐字复制）：\n'
-          '<${section.tag}>\n${_clipForModel(result)}\n</${section.tag}>',
+      detail: language.isEnglish
+          ? '$label updated (${edits.length} edits). Current full text (copy '
+                'anchors verbatim from here):\n'
+                '<${section.tag}>\n${_clipForModel(result)}\n</${section.tag}>'
+          : '$label已更新（${edits.length} 条编辑）。'
+                '当前全文（后续锚点请从这里逐字复制）：\n'
+                '<${section.tag}>\n${_clipForModel(result)}\n</${section.tag}>',
     );
   }
 
@@ -302,22 +367,33 @@ class AgentStateWorkingCopy {
     // 失败时回传该栏目**当前全文**：把「重新逐字复制锚点」的成本降到零
     // （否则模型要跨几千 token 的正文去回忆原文，必然再错一次）。
     final current = sectionText(section);
+    final label = section.modelLabel(language);
     return StateLineResult(
       applied: false,
       message: message,
-      detail: '$message\n${section.label}当前全文（请从这里逐字复制 before 锚点；'
-          '仍无法定位时改用 op=reset 整栏目重写）：\n'
-          '<${section.tag}>\n${_clipForModel(current)}\n</${section.tag}>',
+      detail: language.isEnglish
+          ? '$message\nCurrent full text of $label (copy the before anchor '
+                'verbatim from here; if it still cannot be located, use '
+                'op=reset to rewrite the whole section):\n'
+                '<${section.tag}>\n${_clipForModel(current)}\n</${section.tag}>'
+          : '$message\n$label当前全文（请从这里逐字复制 before 锚点；'
+                '仍无法定位时改用 op=reset 整栏目重写）：\n'
+                '<${section.tag}>\n${_clipForModel(current)}\n</${section.tag}>',
     );
   }
 
   /// 回传模型时的长度上限保护（异常巨大的栏目不该整块灌进上下文）。
-  static String _clipForModel(String text, {int maxLines = 400}) {
-    if (text.trim().isEmpty) return '（空）';
+  String _clipForModel(String text, {int maxLines = 400}) {
+    if (text.trim().isEmpty) {
+      return language.isEnglish ? '(empty)' : '（空）';
+    }
     final lines = text.split('\n');
     if (lines.length <= maxLines) return text;
-    return '${lines.take(maxLines).join('\n')}\n…（共 ${lines.length} 行，已截断；'
-        '请改用 op=append 或更小的锚点粒度）';
+    return language.isEnglish
+        ? '${lines.take(maxLines).join('\n')}\n… (${lines.length} lines in '
+              'total, truncated; use op=append or a smaller anchor)'
+        : '${lines.take(maxLines).join('\n')}\n…（共 ${lines.length} 行，'
+              '已截断；请改用 op=append 或更小的锚点粒度）';
   }
 
   static String _clip(String text, int max) =>
@@ -335,7 +411,11 @@ class AgentStateWorkingCopy {
     switch (edit.op) {
       case 'reset':
         if (edit.newLine.trim().isEmpty) {
-          throw const StateEditException('reset 的 newLine 不能为空');
+          throw StateEditException(
+            language.isEnglish
+                ? 'reset: newLine must not be empty'
+                : 'reset 的 newLine 不能为空',
+          );
         }
         lines
           ..clear()
@@ -344,7 +424,11 @@ class AgentStateWorkingCopy {
         break;
       case 'append':
         if (edit.newLine.trim().isEmpty) {
-          throw const StateEditException('append 的 newLine 不能为空');
+          throw StateEditException(
+            language.isEnglish
+                ? 'append: newLine must not be empty'
+                : 'append 的 newLine 不能为空',
+          );
         }
         _appendLines(lines, edit.newLine);
       case 'set':
@@ -359,8 +443,11 @@ class AgentStateWorkingCopy {
         lines.removeRange(m.start, m.end);
       default:
         throw StateEditException(
-          '未知 op：${edit.op}（可用 append / set / insertAfter / delete / '
-          'noChange / reset）。',
+          language.isEnglish
+              ? 'Unknown op: ${edit.op} (available: append / set / insertAfter '
+                    '/ delete / noChange / reset).'
+              : '未知 op：${edit.op}（可用 append / set / insertAfter / delete / '
+                    'noChange / reset）。',
         );
     }
   }
@@ -378,8 +465,13 @@ class AgentStateWorkingCopy {
     String before,
   ) {
     if (before.trim().isEmpty) {
-      throw const StateEditException(
-        'before 不能为空：请从状态快照块（对应栏目读取工具的输出）中逐字复制要修改的行。',
+      throw StateEditException(
+        language.isEnglish
+            ? 'before must not be empty: copy the line(s) to change verbatim '
+                  'from the state snapshot block (the output of that section\'s '
+                  'reader).'
+            : 'before 不能为空：请从状态快照块（对应栏目读取工具的输出）中'
+                  '逐字复制要修改的行。',
       );
     }
     final anchor = [for (final l in before.split('\n')) l.trimRight()];
@@ -412,9 +504,16 @@ class AgentStateWorkingCopy {
       }
     }
     throw StateEditException(
-      '未找到与 before 匹配的行（已尝试逐字 / 空白与全半角归一 / 行内子串三级匹配）。'
-      '请从状态快照块**逐字复制**要修改的行（注意列表前导符与标点）；'
-      '当前栏目共 ${_addressableLineCount(lines)} 行。',
+      language.isEnglish
+          ? 'No line matches before (tried exact / whitespace and '
+                'full-width normalization / in-line substring matching). Copy '
+                'the line(s) to change **verbatim** from the state snapshot '
+                'block (watch list markers and punctuation); the section '
+                'currently has ${_addressableLineCount(lines)} lines.'
+          : '未找到与 before 匹配的行（已尝试逐字 / 空白与全半角归一 / '
+                '行内子串三级匹配）。'
+                '请从状态快照块**逐字复制**要修改的行（注意列表前导符与标点）；'
+                '当前栏目共 ${_addressableLineCount(lines)} 行。',
     );
   }
 
@@ -424,13 +523,24 @@ class AgentStateWorkingCopy {
     List<int> hits,
   ) {
     final detail = hits
-        .map((i) => '  第 ${i + 1} 行：${lines[i].trim()}')
+        .map(
+          (i) => language.isEnglish
+              ? '  line ${i + 1}: ${lines[i].trim()}'
+              : '  第 ${i + 1} 行：${lines[i].trim()}',
+        )
         .join('\n');
     return StateEditException(
-      'before 不唯一：匹配到第 ${hits.map((i) => i + 1).join('、')} 行'
-      '（当前 ${_addressableLineCount(lines)} 行）。\n$detail\n'
-      '请改用其中某一行的**完整原文**作为 before，或把连续多行一起写入 before'
-      '（用 \\n 连接）以消除歧义。',
+      language.isEnglish
+          ? 'before is not unique: matched lines '
+                '${hits.map((i) => i + 1).join(', ')} '
+                '(currently ${_addressableLineCount(lines)} lines).\n'
+                '$detail\nUse the **complete original text** of one of those '
+                'lines as before, or include consecutive lines in before '
+                '(joined by \\n) to remove the ambiguity.'
+          : 'before 不唯一：匹配到第 ${hits.map((i) => i + 1).join('、')} 行'
+                '（当前 ${_addressableLineCount(lines)} 行）。\n$detail\n'
+                '请改用其中某一行的**完整原文**作为 before，或把连续多行一起'
+                '写入 before（用 \\n 连接）以消除歧义。',
     );
   }
 
@@ -458,16 +568,33 @@ class AgentStateWorkingCopy {
   /// 归一化：折叠空白 + 全半角标点统一 + 列表前导符统一（仅用于比较）。
   static String _normalizeLine(String line) {
     final s = _foldPunctuation(line.trim().replaceAll(RegExp(r'\s+'), ' '));
-    if (s.length > 1 && (s.startsWith('- ') || s.startsWith('* ') || s.startsWith('+ '))) {
+    if (s.length > 1 &&
+        (s.startsWith('- ') || s.startsWith('* ') || s.startsWith('+ '))) {
       return '- ${s.substring(2)}';
     }
     return s;
   }
 
   static const Map<String, String> _punctFolds = {
-    '：': ':', '，': ',', '；': ';', '！': '!', '？': '?', '（': '(', '）': ')',
-    '【': '[', '】': ']', '“': '"', '”': '"', '‘': "'", '’': "'",
-    '—': '-', '–': '-', '－': '-', '　': ' ', '、': ',', '｜': '|',
+    '：': ':',
+    '，': ',',
+    '；': ';',
+    '！': '!',
+    '？': '?',
+    '（': '(',
+    '）': ')',
+    '【': '[',
+    '】': ']',
+    '“': '"',
+    '”': '"',
+    '‘': "'",
+    '’': "'",
+    '—': '-',
+    '–': '-',
+    '－': '-',
+    '　': ' ',
+    '、': ',',
+    '｜': '|',
   };
 
   static String _foldPunctuation(String s) {

@@ -135,10 +135,16 @@ Chat 与 Agent 两个模式都按这套规则走（Agent 的角色状态仍随�
 - 本地配置键：`fullCharacterStateRewrite`（`Provider`：
   `PromptSettingsProvider`）。
 
+> 「内置提示词全英文」开关不会翻译角色类别名 / 属性格式 / 角色状态正文（它们是用户
+> 数据）；只翻译格式说明里的英文规则与报错，协议标题 `## 角色状态` 保持中文。
+> 规则见 `docs/prompt_language.md`。
+
 ## 代码位置
 
 - 提示词文案：`lib/services/prompt_v3_sections.dart`（默认 / 全量两套常量）；
+- 英文提示词：`lib/services/prompt_v3_sections_en.dart`；
 - 本轮提醒：`lib/services/prompt_v3_context.dart`（Chat 本轮契约、Agent 正文回合）；
+  英文版 `prompt_v3_context_en.dart`；
 - 合并：`lib/services/character_state_merge.dart`；
 - 解析 / 标签兼容：`lib/services/ai_response_parser.dart`；
 - 落库策略：`lib/providers/round_provider.dart`（`sendIntent`）；

@@ -17,10 +17,9 @@ import 'ui_settings_form.dart';
 /// - UI 设置：全局字体、主题等界面偏好（即时生效）；
 /// - 其它设置：应用行为类杂项（「检查更新」开关 + 预发布版本开关 +
 ///   「立即检查更新」入口）；
-/// - 会话工作模式（实验性）：Agent 模式档位（无 / Lv.1）、非创作步子模型、
-///   思考链压缩两级开关；分区标题与卡片内四行实验性选项标题都带黄色
-///   「（实验性）」标注。卡片末尾另有**非实验性**的「每轮全量重写角色状态栏」
-///   开关（默认关，行标题不带实验性标注）。
+/// - 会话工作模式（实验性）：分区标题与四个 Agent 相关行带黄色「（实验性）」
+///   标注；卡片内另有**非实验性**的两项——第一行「内置提示词全英文」开关、
+///   末尾「每轮全量重写角色状态栏」开关（默认关，行标题不带实验性标注）。
 ///
 /// 设置保存到本地 JSON 配置文件（local_config/app_settings.json），不参与云同步。
 class GeneralSettingsForm extends StatelessWidget {
@@ -82,6 +81,7 @@ class GeneralSettingsForm extends StatelessWidget {
 /// - 行内只保留**简要**介绍（工具 / 分步生成 + 指示器限制 + 破坏性变更声明），
 ///   各档位的差异写在**下拉选项内**（[AgentModeLevel.menuDetail]）；
 /// - 下拉行为统一由 [SettingsSelectRow] 提供（整行点击 + 菜单圆角继承主题）；
+/// - 卡片**第一行**的「内置提示词全英文」是**非实验性**开关（Chat / Agent 都生效）；
 /// - 卡片末尾的「每轮全量重写角色状态栏」是**非实验性**的普通开关，
 ///   与 Agent 档位正交（Chat / Agent 都生效）。
 class _ExperimentalSettingsSection extends StatefulWidget {
@@ -127,6 +127,10 @@ class _ExperimentalSettingsSectionState
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // 第一行：非实验性。与 Agent 档位正交，Chat / Agent 都生效；
+          // 放在最上方，避免被实验性功能开关的视觉分组淹没。
+          _buildBuiltInPromptEnglishSwitch(promptSettings),
+          const Divider(height: 1, indent: 14, endIndent: 14),
           _buildLevelMenu(experimental),
           const Divider(height: 1, indent: 14, endIndent: 14),
           _buildSubagentModelRow(experimental, aiSettings),
@@ -142,6 +146,28 @@ class _ExperimentalSettingsSectionState
           _buildFullCharacterStateSwitch(promptSettings),
         ],
       ),
+    );
+  }
+
+  /// 「内置提示词全英文」（**非实验性**，默认关，卡片第一行）。
+  ///
+  /// 只翻译程序内置文案：system / 本轮 user 消息 / Agent 回合指令 / 工具描述
+  /// 与模型反馈；用户自己写的内容（书籍设定、世界书、自定义 Mod、用户输入）
+  /// 与输出协议记号保持原样。内置预置 Mod 使用英文版注入内容。
+  Widget _buildBuiltInPromptEnglishSwitch(
+    PromptSettingsProvider promptSettings,
+  ) {
+    return SettingsSwitchRow(
+      icon: Icons.translate,
+      title: '内置提示词全英文',
+      // 非实验性：不带黄色后缀；与 Agent 档位正交，Chat / Agent 都生效。
+      subtitle:
+          '默认关。开启后，系统提示词、Agent 回合指令与工具说明改用英文；'
+          '书籍设定 / 世界书 / 自定义 Mod / 用户输入保持原文；'
+          '内置预置 Mod 使用英文版内容。只影响新请求。',
+      value: promptSettings.builtInPromptEnglish,
+      switchKey: const ValueKey('prompt_builtin_english_switch'),
+      onChanged: promptSettings.setBuiltInPromptEnglish,
     );
   }
 
@@ -327,8 +353,7 @@ class _ExperimentalSettingsSectionState
           '开启后每轮重写全部角色状态，会消耗更多 token。',
       value: promptSettings.fullCharacterStateRewrite,
       switchKey: const ValueKey('prompt_full_character_state_rewrite_switch'),
-      onChanged: (value) =>
-          promptSettings.setFullCharacterStateRewrite(value),
+      onChanged: (value) => promptSettings.setFullCharacterStateRewrite(value),
     );
   }
 }

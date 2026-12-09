@@ -1,3 +1,4 @@
+import '../../models/prompt_language.dart';
 import '../html_search_service.dart';
 import 'fetch_page_tool.dart';
 import 'narr_agent_tool.dart';
@@ -52,23 +53,25 @@ class AgentToolEventHandlers {
 /// 不得随意调整）。
 List<NarrAgentTool> buildDefaultAgentTools({
   HtmlSearchService? search,
+  PromptLanguage language = PromptLanguage.zh,
   WebSearchTool? webSearch,
   FetchPageTool? fetchPage,
   AgentToolEventHandlers? handlers,
-}) =>
-    [
-      webSearch ??
-          WebSearchTool(
-            search: search,
-            onResults: handlers?.onResults,
-            onFail: handlers?.onSearchFail,
-          ),
-      fetchPage ??
-          FetchPageTool(
-            search: search,
-            onDone: handlers?.onFetchDone,
-            onFail: handlers?.onFetchFail,
-            onRefused: handlers?.onFetchRefused,
-            onHop: handlers?.onFetchHop,
-          ),
-    ];
+}) => [
+  webSearch ??
+      WebSearchTool(
+        search: search,
+        language: language,
+        onResults: handlers?.onResults,
+        onFail: handlers?.onSearchFail,
+      ),
+  fetchPage ??
+      FetchPageTool(
+        search: search,
+        language: language,
+        onDone: handlers?.onFetchDone,
+        onFail: handlers?.onFetchFail,
+        onRefused: handlers?.onFetchRefused,
+        onHop: handlers?.onFetchHop,
+      ),
+];

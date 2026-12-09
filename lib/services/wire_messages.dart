@@ -13,6 +13,7 @@
 /// 全量成品当成输出范例（见 [buildHistoryMessages] 的 `characterStateAsReference`）。
 library;
 
+import '../models/prompt_language.dart';
 import '../models/round.dart';
 import 'ai_response_parser.dart';
 
@@ -48,6 +49,9 @@ enum AssistantHistoryShape {
 ///
 /// [shape] 决定 assistant 消息的拼合形态（见 [AssistantHistoryShape]）。
 ///
+/// [language] 只影响**空轮占位**：中文模式 `（无正文）`、英文模式 `(no content)`；
+/// 历史里的区块标题与记忆模板是输出协议记号，两种语言共用中文。
+///
 /// [characterStateAsReference] = true（默认模式）：最新一轮不再输出
 /// `## 角色状态` 成品格式，改为在消息末尾追加 `<characterState round="N">`
 /// 参考块（空状态带 `empty="true"`）。这是**输入**，不是输出格式；模型若把它
@@ -58,6 +62,7 @@ List<Map<String, dynamic>> buildHistoryMessages(
   List<Map<String, dynamic>> Function(Round round)? imagePartsFor,
   AssistantHistoryShape shape = AssistantHistoryShape.chat,
   bool characterStateAsReference = false,
+  PromptLanguage language = PromptLanguage.zh,
 }) {
   final result = <Map<String, dynamic>>[];
   for (var i = 0; i < rounds.length; i++) {
@@ -76,6 +81,7 @@ List<Map<String, dynamic>> buildHistoryMessages(
         isLatest: i == rounds.length - 1,
         shape: shape,
         characterStateAsReference: characterStateAsReference,
+        language: language,
       ),
     });
   }
@@ -95,9 +101,14 @@ String _assistantContent(
   required bool isLatest,
   AssistantHistoryShape shape = AssistantHistoryShape.chat,
   bool characterStateAsReference = false,
+  PromptLanguage language = PromptLanguage.zh,
 }) {
+  const emptyPlaceholderZh = '（无正文）';
+  final emptyPlaceholder = language.isEnglish
+      ? '(no content)'
+      : emptyPlaceholderZh;
   if (!isLatest) {
-    return r.aiNarrative.isEmpty ? '（无正文）' : r.aiNarrative;
+    return r.aiNarrative.isEmpty ? emptyPlaceholder : r.aiNarrative;
   }
   final parsed = ParsedAiResponse(
     aiNarrative: r.aiNarrative,
@@ -107,7 +118,7 @@ String _assistantContent(
     currentTime: r.currentTime,
     recommendedAction: r.recommendedAction,
   );
-  if (parsed.isEmpty) return '（无正文）';
+  if (parsed.isEmpty) return emptyPlaceholder;
   return shape == AssistantHistoryShape.agentBodyWithCharacter
       ? AiResponseParser.serializeAgentBodyWithCharacter(
           parsed,
@@ -123,10 +134,7 @@ String _assistantContent(
 
 /// 组装单条用户消息的 `content`：无图片为纯文本字符串，有图片为
 /// `[{"type":"text",…},{"type":"image_url",…}]` 数组。
-Object _contentWithImages(
-  String text,
-  List<Map<String, dynamic>> imageParts,
-) {
+Object _contentWithImages(String text, List<Map<String, dynamic>> imageParts) {
   if (imageParts.isEmpty) return text;
   return [
     {'type': 'text', 'text': text},

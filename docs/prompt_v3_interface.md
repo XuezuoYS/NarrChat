@@ -7,10 +7,17 @@
 本文说明「发送给 AI 的文本与工具」的**唯一取用入口**——分源接口套件
 `lib/services/prompt_interface.dart`；实现是 `prompt_v3_sections.dart`（system 文案）+
 `prompt_v3_build.dart`（system 拼合）+ `prompt_v3_context.dart`（上下文文案与拼装）+
-`prompt_v3_tools.dart`（工具清单），按 system 文档的 8 模块与上下文文档的成分顺序拼合。
+`prompt_v3_tools.dart`（工具清单），按 system 文档的 8 模块与上下文文档的成分顺序拼合；
+英文模式对应 `prompt_v3_sections_en.dart` / `prompt_v3_context_en.dart`。
 
-> 接口套件本身不换：`prompt_text.dart` / `prompt_interface.dart` 只多一个「按模块取」的读法
-> （见 §二），调用方与报文 / 历史层一概不动。
+> **内置提示词全英文**：接口多了 `PromptLanguage`（`zh` / `en`）这一层。默认中文走
+> 原有实现；英文走 `prompt_v3_sections_en.dart` / `prompt_v3_context_en.dart` + 工具
+> 构造参数。结构、模块顺序、工具顺序与协议记号共用，规则见 `docs/prompt_language.md`。
+> 调用方只传 `language`，不在接口外做语言分支。
+
+> 接口套件本身不换：`prompt_text.dart` / `prompt_interface.dart` 只多一个 `PromptLanguage`
+> 与「按模块取」的读法（见 §二）。调用方只多传一个语言快照；请求体结构、线路与历史
+> 形态不变（历史空轮占位随语言换成 `(no content)`）。
 
 目的：把「本轮要发给 AI 什么内容」与「怎么发」（线路 / 报文 / 参数 / 图片 / 历史消息）
 彻底分开——提示词改版只落在这一层，报文与历史不受影响。
@@ -80,14 +87,16 @@ class PromptSection {
 
 - `PromptRequest`：`book` / `mode`（`PromptMode`：Chat、Agent Lv.1）/ `lastRound` /
   `userInput` / `worldBookEntries`（已按关键词筛好）/ `mods` /
-  `rewrite`（`RewriteTarget`，非 null = **修改轮**）/ `toolNames`；
+  `rewrite`（`RewriteTarget`，非 null = **修改轮**）/ `toolNames` /
+  `language`（`PromptLanguage`，默认中文）；
 - `toolNames`：本轮**实际注册**的工具名（`['narrchat_readHistory', …]`），只用来生成
   `accordEnding` 的简要工具指南；空列表 = 本轮没有工具 = 指南整块删。名字不认识就忽略，
   不做映射、不报错（工具清单的真源永远是 `tools()`）；
 - `AgentStageRequest`：`workingCopy`（维护判定）/ `memoryMergePlan` / `first`
   （主回合 / 修复回合）/ `problems`（待修清单）/ `fullCharacterStateRewrite`
-  （正文角色状态形态）/ `missingSections`（调研补读缺的栏目；正文回合据此追加提醒）；
-- `AgentToolsRequest`：档位 / 工作副本 / 联网引用与注入替身（详见
+  （正文角色状态形态）/ `missingSections`（调研补读缺的栏目；正文回合据此追加提醒）/
+  `language`（与 system 同一快照）；
+- `AgentToolsRequest`：档位 / `language` / 工作副本 / 联网引用与注入替身（详见
   `prompt_interface.dart`）。
 
 ### 唯一绑定
@@ -109,9 +118,11 @@ const PromptInterface promptInterface = PromptV3();
 | 文件 | 职责 |
 |---|---|
 | `prompt_v3_sections.dart` | **system 文案**：固定行、8 个模块与各块的文本、must 的段、模式契约、记忆格式与合并、工具指南条目 |
+| `prompt_v3_sections_en.dart` | **system 英文文案** + `PromptV3BuildEn`：只替换文案，模块顺序 / 空块 / 逆序结构与中文版一致 |
 | `prompt_v3_build.dart` | **system 拼合**：按序取模块 → 空模块丢弃 → must 的块序列反转出 `mustReverse` → 空行 join；实现 `system()` / `systemSections()`（纯 Dart 依赖） |
 | `prompt_v3_context.dart` | **上下文**：本轮 user 消息与 Agent 回合指令的文案 + 拼装，实现 `user()` / `stage*()`（纯 Dart 依赖） |
-| `prompt_v3_tools.dart` | **工具清单**：`listPromptTools(...)`，档位栏目 + 联网开关 → 工具列表（沿用 v2 路由）；并重新导出 `promptToolNames` |
+| `prompt_v3_context_en.dart` | **上下文英文文案**：与中文版同成分顺序 / 分隔 / 空段删除；协议记号保持中文 |
+| `prompt_v3_tools.dart` | **工具清单**：`listPromptTools(...)`，档位栏目 + 联网开关 + `language` → 工具列表（沿用 v2 路由）；并重新导出 `promptToolNames` |
 | `prompt_tool_names.dart` | **名字投影**：`promptToolNames(...)`，纯 Dart；`toolNames` 与工具实例同源的一致性由测试兜底 |
 | `prompt_text_format.dart` | 三个拼装纯函数（多行保留 / 单行折叠 / 段间空行），sections 与 context 共用 |
 
@@ -130,8 +141,8 @@ const PromptInterface promptInterface = PromptV3();
 - **无内容即删块**：可选项为空就连标题一起删，不写「（无）」「未设置」；
 - **多行内容保留换行**（Mod / 书籍设定 / 世界书 / 文笔参考 / 类别格式 / 前后置词），
   只有单行字段（书籍名 / 分类 / 上轮时间 / 角色层级）才折叠换行；
-- **准确的书面语**：术语统一、句式完整、仅在必要区域使用语气词与撒娇口吻；英文只留工具名、状态块标签与
-  `[State-maintenance turn]`；
+- **准确的书面语**：术语统一、句式完整、仅在必要区域使用语气词与撒娇口吻；中文版只留工具名、状态块标签与
+  `[State-maintenance turn]`；英文版见 `docs/prompt_language.md`；
 - 不举例：只用 `{}` 占位符表达形状；
 - 不约束思考链格式，但保留功能性要求（调研回合在同一次响应中一并读世界 + 记忆
   各一次；不支持多工具调用的模型由执行器补读兜底、调研结束**立刻**写正文、
@@ -188,22 +199,25 @@ const PromptInterface promptInterface = PromptV3();
   注册顺序固定为「全部读取器在前、编辑器在后」，`promptToolNames` 与它逐项一致；
 - 联网工具：`useSearch` 时叠加（搜索 → 打开页，`buildDefaultAgentTools`），替身优先；
 - **顺序固定**（状态工具在前、联网在后），任何变化都会改动请求前缀、使服务商上下文缓存失效；
-- 工具定义（名字 / schema / description / 参数说明）沿用同一套口径，英文只保留工具名 /
-  状态块标签 / `op` 取值（见 `docs/agent_tools.md`）。
+- 工具定义（名字 / schema / description / 参数说明）沿用同一套口径；默认中文，
+  英文模式整体英文（只保留工具名 / 状态块标签 / `op` 取值 / 协议记号，见
+  `docs/prompt_language.md` §四）。工具描述与模型反馈语言由 `AgentToolsRequest.language`
+  决定，工具顺序与 schema 结构不随语言变化（见 `docs/agent_tools.md`）。
 
 错误语义（显式报错，不静默回落）：`tools` 启用联网却既无抓取服务、也无两个替身 → `ArgumentError`。
 
 > 注意：`tools()` 给的是**工具定义**，`accordEnding` 里的**简要工具指南**是另一件事——后者
-> 只写「什么时候用哪个」，两者别混。指南的条目在 `prompt_v3_sections.dart` 里按工具名索引。
+> 只写「什么时候用哪个」，两者别混。指南的条目在 `prompt_v3_sections.dart` /
+> `prompt_v3_sections_en.dart` 里按工具名索引。
 
 ## 七、调用链接入点
 
 | 位置 | 接法 |
 |---|---|
-| `RoundProvider._assembleRoundRequest` | `promptInterface.system(request)` / `user(request)`；组装时把本轮工具名填进 `PromptRequest.toolNames` |
-| `RoundProvider._agentTools(...)` | `promptInterface.tools(request)`（预览、Chat 联网循环、Agent 单轮三处共用） |
-| `RoundProvider` 历史消息 | `buildHistoryMessages(...)`（`wire_messages.dart`，与报文同侧） |
-| `AgentRoundRunner._appendStageDirective` | `_prompt.stagePrepare / stageStory / stageState`（实发各步与「预览请求体」的回合骨架共用同一追加点） |
+| `RoundProvider._assembleRoundRequest` | `promptInterface.system(request)` / `user(request)`；组装时把本轮工具名填进 `PromptRequest.toolNames`，并把 `PromptSettingsProvider.promptLanguage` 快照进 `PromptRequest.language` |
+| `RoundProvider._agentTools(...)` | `promptInterface.tools(request)`（预览、Chat 联网循环、Agent 单轮三处共用）；`AgentToolsRequest.language` 与请求同一快照 |
+| `RoundProvider` 历史消息 | `buildHistoryMessages(..., language:)`（`wire_messages.dart`，与报文同侧；英文模式空轮占位用 `(no content)`） |
+| `AgentRoundRunner._appendStageDirective` | `_prompt.stagePrepare / stageStory / stageState`（实发各步与「预览请求体」的回合骨架共用同一追加点；`AgentStageRequest.language` 与 system 一致） |
 | 「预览请求体」 | 按当前发送意图走同一份组装，取实发首回合；顺手多打印一份 `systemSections()` 就能按模块核对 |
 
 修改轮（按意见重写某一轮）走**同一条**组装路径：提示词只多一个 `RewriteTarget`，历史 /
@@ -216,16 +230,20 @@ const PromptInterface promptInterface = PromptV3();
 
 ## 八、改版与扩展约定
 
-1. 文案改动：先改 `docs/prompt_v3_system.md`，再同步 `prompt_v3_sections.dart`；
+1. 文案改动：先改 `docs/prompt_v3_system.md`，再同步 `prompt_v3_sections.dart` 与
+   `prompt_v3_sections_en.dart`；
 2. 结构改动：改 `prompt_v3_build.dart` 的模块顺序与空块规则——模块顺序只在这里有一份；
 3. 新增模块：`PromptSection` 名字表、`docs/prompt_v3_system.md` 的「模块 × 来源」表、测试锚点三处
    一起补；
 4. 契约扩展（新增槽位 / 新增源）：改 `prompt_text.dart` / `prompt_interface.dart`，调用方与
    报文 / 历史层**不动**；
-5. Mod 新增注入位：先给 `ModsBundle` 加段，再在 `prompt_v3_sections` / `prompt_v3_build` /
-   `prompt_v3_context` 的对应块接上，文档的「Mod 注入位」表同步；
+5. Mod 新增注入位：先给 `ModsBundle` 加段，再在 `prompt_v3_sections` / `prompt_v3_sections_en` /
+   `prompt_v3_build` / `prompt_v3_context` / `prompt_v3_context_en` 的对应块接上，文档的
+   「Mod 注入位」表同步；
 6. 上下文改动（user 消息成分 / 回合指令）：先改 `docs/prompt_v3_context.md`，再同步
-   `prompt_v3_context.dart`。
+   `prompt_v3_context.dart` 与 `prompt_v3_context_en.dart`；
+7. 语言相关改动：任何模型面向的内置文本都要同时改中 / 英两版；只改一版会让
+   `test/prompt_english_test.dart` 或中文回归失败（规则见 `docs/prompt_language.md`）。
 
 契约约定：调用方**只调用** `PromptInterface` 上的方法，不得绕过接口直接读取实现细节；
 接口返回的是最终文本，调用方不再拼接或改写。
@@ -237,8 +255,9 @@ const PromptInterface promptInterface = PromptV3();
 | `test/prompt_interface_test.dart` | 绑定实现；模块顺序与空行；标题层级（must / must- 无标题、`extra` 有程序标题、结构标题不出现 `##`）；空块即删；多行保留；模式契约差异；**文风口径四处落点**；Mod 注入位（除 `extra` 外不标标题）与七个注入段的落点；工具路由与替身；`user()` / `stage*()` 与 system 的衔接；请求对象 |
 | `test/prompt_v3_modules_test.dart` | 逐模块断言：`systemSections()` 的名字与顺序；`mustReverse` 是 must 全部块（段1 + Mod 段）的逆序；`toolNames` 驱动的简要工具指南（有 / 无工具、Chat / Agent 两种组合） |
 | `test/prompt_v3_context_test.dart` | 上下文拼装：user 消息成分的顺序与 `---` 分隔、每类空成分的删除、两种模式的本轮输出契约、四份回合指令与维护回合的补充清单 |
+| `test/prompt_english_test.dart` | **英文模式**：system / user / 回合指令 / 工具描述与模型反馈无中文（协议记号除外）；预置 Mod 英文覆盖完整；用户 Mod 原样；工具顺序不变 |
 | `test/prompt_placeholders_test.dart` | 内置文案的占位符约定（`{中文名}`、不写死取值）+ 记忆模板与格式优先级统一 |
-| `test/agent_tool_descriptions_test.dart` | 各工具的中文文案形态、联网指导落点、状态工具互指 |
+| `test/agent_tool_descriptions_test.dart` | 各工具的中文文案形态、联网指导落点、状态工具互指（默认中文路径） |
 | `test/wire_messages_test.dart` | 报文侧历史 messages 拼装（三种 assistant 形态、占位、vision 图片） |
 
 写测试的两条口径：断言优先落在 `systemSections()` 的**单模块**上（整段 system 的
@@ -249,21 +268,26 @@ const PromptInterface promptInterface = PromptV3();
 | 文件 | 角色 |
 |---|---|
 | `lib/services/prompt_text.dart` | **文本契约**（`PromptMode` + 请求对象 + `PromptSection` + 文本源，纯 Dart） |
-| `lib/services/prompt_interface.dart` | 工具契约 + `PromptInterface` 聚合 + `PromptV3` 聚合实现 + 唯一绑定 |
-| `lib/services/prompt_v3_sections.dart` | system 文案真源 |
+| `lib/models/prompt_language.dart` | **语言枚举** `PromptLanguage`（`zh` / `en`），纯 Dart |
+| `lib/services/prompt_interface.dart` | 工具契约 + `PromptInterface` 聚合 + `PromptV3` 聚合实现 + 按语言分派 + 唯一绑定 |
+| `lib/services/prompt_v3_sections.dart` | system 中文文案真源 |
+| `lib/services/prompt_v3_sections_en.dart` | system 英文文案 + `PromptV3BuildEn` |
 | `lib/services/prompt_v3_build.dart` | system 实现（模块拼合 / 空块删除 / `mustReverse`；纯 Dart 依赖） |
 | `lib/services/prompt_v3_context.dart` | 上下文实现（user 消息成分 / 回合指令；纯 Dart 依赖） |
-| `lib/services/prompt_v3_tools.dart` | 工具清单（`listPromptTools`，带 Flutter 依赖） |
+| `lib/services/prompt_v3_context_en.dart` | 上下文英文实现 |
+| `lib/services/prompt_v3_tools.dart` | 工具清单（`listPromptTools`，带 Flutter 依赖；`language` 传给工具构造） |
 | `lib/services/prompt_tool_names.dart` | 工具**名字投影**（`promptToolNames`，纯 Dart；供组装 system 之前填 `toolNames`） |
 | `lib/services/prompt_text_format.dart` | 拼装用的三个纯函数（多行保留 / 单行折叠 / 段间空行） |
-| `lib/services/wire_messages.dart` | 报文侧消息组装：历史 messages + 图片 content（历史跟随报文） |
-| `lib/services/agent/agent_default_tools.dart` | 联网工具公共工厂 |
-| `lib/services/agent/state/state_tools.dart` | 状态工具（世界 / 历史两读两写；角色状态没有工具） |
-| `lib/services/agent/state/state_edit_rules.dart` | 状态编辑器的文本编辑规则单一真源（世界 / 历史共用） |
+| `lib/services/wire_messages.dart` | 报文侧消息组装：历史 messages + 图片 content（历史跟随报文；空轮占位按语言） |
+| `lib/services/agent/agent_default_tools.dart` | 联网工具公共工厂（`language` 透传） |
+| `lib/services/agent/state/state_tools.dart` | 状态工具（世界 / 历史两读两写；描述 / 参数 / 模型反馈按语言） |
+| `lib/services/agent/state/state_edit_rules.dart` | 状态编辑器的文本编辑规则单一真源（中文 / 英文两套 `op` 语义，共享执行路径） |
 | `lib/services/agent/web_tool_names.dart` | 两个联网工具名（纯 Dart，文案层引用它） |
+| `lib/models/preset_mods.dart` | 内置预置 Mod 的**统一规格**（key / 名称 / 简介；每个通道 `PresetModEntry` 显式带 `def` / `en`，`enSame()` 复用默认内容） |
 | `docs/prompt_v3_system.md` | system 设计（8 模块模板，system 文案的评审真源） |
-| `docs/mods.md` | Mod 设计（七列 / 七个注入位 / 导出格式 / 3.0 兼容口径） |
 | `docs/prompt_v3_context.md` | 上下文设计（user 消息成分 / 历史形态 / 回合指令） |
+| `docs/prompt_language.md` | **内置提示词全英文规则源**（开关 / 范围 / 协议记号 / 预置 Mod / 测试） |
+| `docs/mods.md` | Mod 设计（七列 / 七个注入位 / 导出格式 / 3.0 兼容口径） |
 | `docs/prompt_v3_interface.md` | 本文档 |
 
 ## 十一、设计约束与影响

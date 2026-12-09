@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/mod.dart';
 import '../models/preset_mods.dart';
+import '../models/prompt_language.dart';
 import '../models/round.dart';
 import '../repositories/mod_repository.dart';
 import '../services/app_repositories.dart';
@@ -12,9 +13,9 @@ import 'cloud_sync_provider.dart';
 /// 以及将书籍启用的 Mod 解析为可直接注入提示词的 [ModsBundle]。
 class ModProvider extends ChangeNotifier {
   ModProvider({ModRepository? repository, CloudSyncProvider? cloudSyncProvider})
-      : _repo = repository ?? AppRepositories.instance.mod,
-        // ignore: prefer_initializing_formals
-        _cloudSyncProvider = cloudSyncProvider;
+    : _repo = repository ?? AppRepositories.instance.mod,
+      // ignore: prefer_initializing_formals
+      _cloudSyncProvider = cloudSyncProvider;
 
   final ModRepository _repo;
 
@@ -209,14 +210,16 @@ class ModProvider extends ChangeNotifier {
 
   // ---------- Prompt 解析 ----------
 
-  /// 解析某本书当前启用的 Mod，按置入顺序（自上而下）拼接四段内容。
+  /// 解析某本书当前启用的 Mod，按置入顺序（自上而下）拼接七段内容。
   ///
   /// 世界书条目与书籍世界书行为一致：关键词非空时扫描本轮输入与最近历史轮次、
   /// 命中才注入；关键词为空时恒定生效。每次发送请求时调用，从数据库实时读取。
+  /// [language] 为英文时，仅**预置 Mod** 换成英文注入内容；用户 Mod 原样保留。
   Future<ModsBundle> resolveModsBundle({
     required String bookUuid,
     required String userInput,
     required List<Round> historyRounds,
+    PromptLanguage language = PromptLanguage.zh,
   }) async {
     final refs = await _repo.useModUuids(bookUuid);
     if (refs.isEmpty) return ModsBundle.empty;
@@ -238,6 +241,7 @@ class ModProvider extends ChangeNotifier {
       mods: mods,
       userInput: userInput,
       historyRounds: historyRounds,
+      language: language,
     );
   }
 }

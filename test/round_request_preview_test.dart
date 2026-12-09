@@ -11,6 +11,7 @@ import 'package:narrchat/models/round_send_intent.dart';
 import 'package:narrchat/providers/ai_settings_provider.dart';
 import 'package:narrchat/providers/cloud_sync_provider.dart';
 import 'package:narrchat/providers/experimental_settings_provider.dart';
+import 'package:narrchat/providers/prompt_settings_provider.dart';
 import 'package:narrchat/providers/round_provider.dart';
 import 'package:narrchat/services/ai_service.dart';
 import 'package:narrchat/services/local_config_service.dart';
@@ -33,9 +34,10 @@ void main() {
 
   /// 真库 Provider（TestStack：临时目录 + R3 五个库），绝不触碰真实用户数据。
   Future<({RoundProvider provider, TestStack stack, RecordingAiService ai})>
-      build({
+  build({
     AiSettingsProvider? settings,
     ExperimentalSettingsProvider? experimental,
+    PromptSettingsProvider? promptSettings,
     CloudSyncProvider? cloudSync,
   }) async {
     final stack = await TestStack.create();
@@ -51,6 +53,7 @@ void main() {
       aiService: ai,
       aiSettingsProvider: settings ?? _SearchDisabledSettings(),
       experimentalSettings: experimental,
+      promptSettings: promptSettings,
       cloudSyncProvider: cloudSync,
       retryDelay: Duration.zero,
     );
@@ -87,12 +90,12 @@ void main() {
     return seeded;
   }
 
-
   String textOfBody(Map<String, dynamic> body) => jsonEncode(body);
 
   /// 活动链的身份快照（比较「有没有被改写」用；Round 没有值相等）。
-  List<String> chainUuids(RoundProvider provider) =>
-      [for (final r in provider.rounds) r.uuid];
+  List<String> chainUuids(RoundProvider provider) => [
+    for (final r in provider.rounds) r.uuid,
+  ];
 
   group('预览 ≡ 实发（首帧逐字一致）', () {
     test('直发：首帧一致，且没有后续帧', () async {
@@ -203,10 +206,10 @@ void main() {
         input.map((i) => '${i['content']}').any((c) => c.contains('第一章')),
         isTrue,
       );
-      expect(
-        preview.subsequentFrames.map((f) => f.label).toList(),
-        ['正文回合', '维护回合'],
-      );
+      expect(preview.subsequentFrames.map((f) => f.label).toList(), [
+        '正文回合',
+        '维护回合',
+      ]);
       // 后续帧只列增量：本帧追加的都是 input 条目，且**不改思考强度**
       // （所有帧一律沿用用户设置）。
       for (final frame in preview.subsequentFrames) {
@@ -234,10 +237,9 @@ void main() {
         intent: intent,
         book: book,
       );
-      expect(
-        preview.subsequentFrames.map((f) => f.label).toList(),
-        ['工具循环续接帧'],
-      );
+      expect(preview.subsequentFrames.map((f) => f.label).toList(), [
+        '工具循环续接帧',
+      ]);
       final added = preview.subsequentFrames.single.addedFields;
       final tail = added['messages']! as Map<String, dynamic>;
       expect(
@@ -273,11 +275,9 @@ void main() {
         intent: const RoundSendIntent.newRound(userInput: '乙'),
         book: book,
       );
-      expect(
-        after.subsequentFrames.map((f) => f.label).toList(),
-        ['工具循环续接帧'],
-        reason: '联网开关生效 → 走工具循环',
-      );
+      expect(after.subsequentFrames.map((f) => f.label).toList(), [
+        '工具循环续接帧',
+      ], reason: '联网开关生效 → 走工具循环');
       final text = jsonEncode(after.firstFrame);
       expect(text, contains('乙'));
       expect(text, isNot(contains('甲')), reason: '不复用上一次预览的输入');
@@ -384,12 +384,7 @@ void main() {
       final content = messages.last['content'] as String;
       expect(content, contains('【用户输入】'));
       expect(
-        content
-            .split('【用户输入】')
-            .last
-            .split('【用户输入结束】')
-            .first
-            .trim(),
+        content.split('【用户输入】').last.split('【用户输入结束】').first.trim(),
         isEmpty,
       );
     });
@@ -409,7 +404,10 @@ void main() {
         env.provider.previewRequestBody(intent: intent, book: book),
         throwsStateError,
       );
-      expect(await env.provider.sendIntent(intent: intent, book: book), isFalse);
+      expect(
+        await env.provider.sendIntent(intent: intent, book: book),
+        isFalse,
+      );
       expect(env.provider.error, '该轮次已不存在，已退出修改');
       expect(env.ai.calls, 0);
     });
@@ -438,7 +436,8 @@ void main() {
         book: book,
       );
       expect(
-        (preview.firstFrame['messages'] as List).cast<Map<String, dynamic>>()
+        (preview.firstFrame['messages'] as List)
+            .cast<Map<String, dynamic>>()
             .last['content'],
         contains('第一章'),
       );
@@ -526,6 +525,69 @@ void main() {
       expect(frame.note, '第二步');
       expect(frame.diffJson, contains('阶段指令'));
       expect(frame.diffJson, isNot(contains('hi')), reason: '不重抄上一帧');
+    });
+  });
+
+  group('内置提示词全英文（快照与实发一致）', () {
+    test('直发：预览 / 实发都走英文 system 与 user，用户输入不翻译', () async {
+      final promptSettings = PromptSettingsProvider(
+        initialBuiltInPromptEnglish: true,
+      );
+      final env = await build(promptSettings: promptSettings);
+      await env.provider.loadRounds(book.uuid);
+
+      const englishBook = Book(
+        uuid: 'b1',
+        title: 'Test Book',
+        baseSetting: 'An English setting for the test.',
+        historyRounds: 2,
+      );
+      final intent = RoundSendIntent.newRound(userInput: '你好，主人');
+      final preview = await env.provider.previewRequestBody(
+        intent: intent,
+        book: englishBook,
+      );
+      final text = textOfBody(preview.firstFrame);
+      expect(text, contains('You are an author who loves creation'));
+      expect(text, contains('Create round 1 according to the master'));
+      expect(text, isNot(contains('你是一名喜爱创作')));
+      expect(text, contains('你好，主人'), reason: '用户输入原样保留');
+
+      expect(
+        await env.provider.sendIntent(intent: intent, book: englishBook),
+        isTrue,
+      );
+      expect(env.ai.bodies.single, preview.firstFrame);
+    });
+
+    test('Agent Lv.1：首帧 system 与工具描述同为英文', () async {
+      final promptSettings = PromptSettingsProvider(
+        initialBuiltInPromptEnglish: true,
+      );
+      final experimental = ExperimentalSettingsProvider(
+        initialLevel: AgentModeLevel.lv1,
+      );
+      final env = await build(
+        experimental: experimental,
+        promptSettings: promptSettings,
+      );
+      await env.provider.loadRounds(book.uuid);
+
+      const englishBook = Book(
+        uuid: 'b1',
+        title: 'Test Book',
+        baseSetting: 'An English setting for the test.',
+        historyRounds: 2,
+      );
+      final preview = await env.provider.previewRequestBody(
+        intent: RoundSendIntent.newRound(userInput: 'Go on.'),
+        book: englishBook,
+      );
+      final text = textOfBody(preview.firstFrame);
+      expect(text, contains('[Research turn]'));
+      expect(text, contains('Read-only: returns the current'));
+      expect(text, isNot(contains('只读回当前')));
+      expect(text, contains('narrchat_readWorldState'));
     });
   });
 }

@@ -15,6 +15,7 @@
 library;
 
 import '../models/agent_mode_level.dart';
+import '../models/prompt_language.dart';
 import 'agent/agent_default_tools.dart';
 import 'agent/agent_mode_profile.dart';
 import 'agent/fetch_page_tool.dart';
@@ -35,6 +36,7 @@ export 'prompt_tool_names.dart';
 /// - [handlers] 为 null 表示「只要工具定义、不要过程回调」（预览路径）。
 List<NarrAgentTool> listPromptTools({
   required AgentModeLevel level,
+  PromptLanguage language = PromptLanguage.zh,
   AgentStateWorkingCopy? workingCopy,
   bool useSearch = false,
   HtmlSearchService? search,
@@ -45,10 +47,11 @@ List<NarrAgentTool> listPromptTools({
   final sections = AgentModeProfile.of(level).toolSections;
   return [
     if (workingCopy != null)
-      ...buildStateTools(workingCopy, sections: sections),
+      ...buildStateTools(workingCopy, sections: sections, language: language),
     if (useSearch)
       ..._searchTools(
         search: search,
+        language: language,
         webSearch: webSearch,
         fetchPage: fetchPage,
         handlers: handlers,
@@ -59,18 +62,18 @@ List<NarrAgentTool> listPromptTools({
 /// 联网工具（搜索 → 打开页）及其依赖校验。
 List<NarrAgentTool> _searchTools({
   HtmlSearchService? search,
+  PromptLanguage language = PromptLanguage.zh,
   WebSearchTool? webSearch,
   FetchPageTool? fetchPage,
   AgentToolEventHandlers? handlers,
 }) {
   final needsService = webSearch == null || fetchPage == null;
   if (needsService && search == null) {
-    throw ArgumentError.notNull(
-      'search（启用联网工具时需要抓取服务；已注入两个联网工具替身时可省略）',
-    );
+    throw ArgumentError.notNull('search（启用联网工具时需要抓取服务；已注入两个联网工具替身时可省略）');
   }
   return buildDefaultAgentTools(
     search: search,
+    language: language,
     webSearch: webSearch,
     fetchPage: fetchPage,
     handlers: handlers,

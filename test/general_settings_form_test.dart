@@ -358,9 +358,7 @@ void main() {
     await tester.tap(option);
     await tester.pumpAndSettle();
     final effort = find.byKey(
-      const ValueKey(
-        'subagent_model_effort___default___deepseek-v4-pro_max',
-      ),
+      const ValueKey('subagent_model_effort___default___deepseek-v4-pro_max'),
     );
     expect(effort, findsOneWidget);
     await tester.tap(effort);
@@ -469,10 +467,7 @@ void main() {
     expect(toggle, findsOneWidget);
     // 非实验性：标题不带「（实验性）」后缀。
     expect(find.text('每轮全量重写角色状态栏'), findsOneWidget);
-    expect(
-      find.text('每轮全量重写角色状态栏（实验性）', findRichText: true),
-      findsNothing,
-    );
+    expect(find.text('每轮全量重写角色状态栏（实验性）', findRichText: true), findsNothing);
     // 灰字提示：说明开启时机与 token 成本。
     expect(find.textContaining('无法正确变更所有需要变更的角色'), findsOneWidget);
     expect(find.textContaining('会消耗更多 token'), findsOneWidget);
@@ -500,6 +495,44 @@ void main() {
     await tester.tap(toggle);
     await tester.pumpAndSettle();
     expect(promptSettings.fullCharacterStateRewrite, isFalse);
+  });
+
+  testWidgets('内置提示词全英文：非实验性、卡片第一行、默认关、切换即时生效', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final promptSettings = PromptSettingsProvider();
+    await tester.pumpWidget(buildApp(1000, promptSettings: promptSettings));
+    await tester.pump();
+
+    final toggle = find.byKey(const ValueKey('prompt_builtin_english_switch'));
+    expect(toggle, findsOneWidget);
+    // 非实验性：标题不带「（实验性）」后缀。
+    expect(find.text('内置提示词全英文'), findsOneWidget);
+    expect(find.text('内置提示词全英文（实验性）', findRichText: true), findsNothing);
+    // 说明范围：只翻译内置文案与预置 Mod，用户内容保持原文。
+    expect(find.textContaining('系统提示词、Agent 回合指令与工具说明'), findsOneWidget);
+    expect(find.textContaining('内置预置 Mod 使用英文版内容'), findsOneWidget);
+    // 默认关。
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(promptSettings.builtInPromptEnglish, isFalse);
+
+    // 位于卡片第一行：在 Agent 模式卡片上方。
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    final agentCard = find.byKey(
+      const ValueKey('experimental_agent_mode_card'),
+    );
+    expect(
+      tester.getTopLeft(toggle).dy,
+      lessThan(tester.getTopLeft(agentCard).dy),
+    );
+
+    // 整行可点，切换即时生效。
+    await tester.tap(find.text('内置提示词全英文'));
+    await tester.pumpAndSettle();
+    expect(promptSettings.builtInPromptEnglish, isTrue);
+    expect(tester.widget<Switch>(toggle).value, isTrue);
   });
 }
 

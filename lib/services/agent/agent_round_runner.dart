@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../models/prompt_language.dart';
 import '../../utils/memory_entry_format.dart';
 import '../ai_response_parser.dart';
 import '../ai_service.dart';
@@ -365,6 +366,7 @@ class AgentRoundRunner {
     this.compressNonBodyReasoning = true,
     this.compressAllReasoning = false,
     this.fullCharacterStateRewrite = false,
+    this.language = PromptLanguage.zh,
     this.maxPrepFrames = kAgentMaxPrepFrames,
     this.maxStoryFrames = kAgentMaxStoryFrames,
     this.maxStateFrames = kAgentMaxStateFrames,
@@ -438,6 +440,9 @@ class AgentRoundRunner {
   ///
   /// 只影响正文回合指令里那句角色状态要求；状态落库策略由调用方决定。
   final bool fullCharacterStateRewrite;
+
+  /// 内置指令 / 模型反馈语言（与 system、工具定义使用同一快照）。
+  final PromptLanguage language;
 
   /// 某个步开始时回调（UI 据此显示「状态维护中」等状态）。
   final void Function(AgentStage stage)? onStageStarted;
@@ -704,6 +709,7 @@ class AgentRoundRunner {
     copy: workingCopy,
     // 只判定本档位由工具维护的栏目（当前档位 = 世界状态 + 记忆总结）。
     sections: profile.toolSections,
+    language: language,
   );
 
   // ---------------------------------------------------------------------------
@@ -784,9 +790,9 @@ class AgentRoundRunner {
 
   /// 本档位要求读取、但本轮尚未提供全文的栏目（调研补读围栏的判定依据）。
   List<AgentStateSection> get _missingReadSections => [
-        for (final section in profile.toolSections)
-          if (!_sectionsProvided.contains(section)) section,
-      ];
+    for (final section in profile.toolSections)
+      if (!_sectionsProvided.contains(section)) section,
+  ];
 
   // ---------------------------------------------------------------------------
   // 正文阶段
@@ -950,6 +956,7 @@ class AgentRoundRunner {
         memoryMergePlan: memoryMergePlan,
         first: first,
         problems: problems,
+        language: language,
       ),
     ),
   };
@@ -1054,7 +1061,10 @@ class AgentRoundRunner {
         _items.add({
           'role': 'user',
           'content': _prompt.stagePrepare(
-            AgentStageRequest(missingSections: missingSections),
+            AgentStageRequest(
+              missingSections: missingSections,
+              language: language,
+            ),
           ),
         });
       case AgentStage.story:
@@ -1066,6 +1076,7 @@ class AgentRoundRunner {
             AgentStageRequest(
               fullCharacterStateRewrite: fullCharacterStateRewrite,
               missingSections: missingSections,
+              language: language,
             ),
           ),
         });
@@ -1233,15 +1244,24 @@ class AgentRoundRunner {
     }
     _truncateReason = result.incompleteReason;
     final hitCap = result.incompleteReason == kIncompleteMaxOutputTokens;
-    final note = hitCap
-        ? 'The previous response was TRUNCATED at the output limit. Emit FEWER '
-              'and SHORTER tool calls: one editor call per section, the '
-              'minimum edits needed, never copy long text. '
-              '上一帧在输出上限处被截断：请减少并拆短工具调用（一个栏目一次调用、'
-              'edits 尽量少、不要复制长段文本）。'
-        : 'The previous response ended early (${result.incompleteReason}). '
-              'Re-issue only the missing tool calls. '
-              '上一帧被提前结束（${result.incompleteReason}），只补齐缺失的工具调用。';
+    final note = language.isEnglish
+        ? (hitCap
+              ? 'The previous response was TRUNCATED at the output limit. '
+                    'Emit FEWER and SHORTER tool calls: one editor call per '
+                    'section, the minimum edits needed, never copy long text.'
+              : 'The previous response ended early '
+                    '(${result.incompleteReason}). Re-issue only the missing '
+                    'tool calls.')
+        : (hitCap
+              ? 'The previous response was TRUNCATED at the output limit. '
+                    'Emit FEWER and SHORTER tool calls: one editor call per '
+                    'section, the minimum edits needed, never copy long text. '
+                    '上一帧在输出上限处被截断：请减少并拆短工具调用（一个栏目'
+                    '一次调用、edits 尽量少、不要复制长段文本）。'
+              : 'The previous response ended early '
+                    '(${result.incompleteReason}). Re-issue only the missing '
+                    'tool calls. 上一帧被提前结束'
+                    '（${result.incompleteReason}），只补齐缺失的工具调用。');
     // 维护回合：进本回合反馈通道（下一回合指令与维护清单）；
     // 正文 / 调研回合：只登记，避免仅因一次截断就额外触发一帧 `required`
     // （那会逼模型重复调工具）。
@@ -1330,13 +1350,18 @@ class AgentRoundRunner {
               argsSummary: summary,
               subject: subject,
               applied: false,
-              message: '工具参数被截断（JSON 不完整），未执行',
-              modelOutput:
-                  'Your tool-call arguments were TRUNCATED (invalid '
-                  'JSON), so nothing was applied. Call again with ONE '
-                  'call per section and FEWER edits per call. '
-                  '工具参数被截断（JSON 不完整），本次未执行：'
-                  '请一次只改一个栏目、单次 edits 条数更少。',
+              message: language.isEnglish
+                  ? 'Tool arguments were truncated (invalid JSON); nothing ran'
+                  : '工具参数被截断（JSON 不完整），未执行',
+              modelOutput: language.isEnglish
+                  ? 'Your tool-call arguments were TRUNCATED (invalid JSON), '
+                        'so nothing was applied. Call again with ONE call per '
+                        'section and FEWER edits per call.'
+                  : 'Your tool-call arguments were TRUNCATED (invalid JSON), '
+                        'so nothing was applied. Call again with ONE call per '
+                        'section and FEWER edits per call. '
+                        '工具参数被截断（JSON 不完整），本次未执行：'
+                        '请一次只改一个栏目、单次 edits 条数更少。',
               isStateTool: isStateTool,
             )
           : refusedRead
@@ -1429,15 +1454,31 @@ class AgentRoundRunner {
   }) {
     final section = _readSectionByTool[tc.name]!;
     final editTool = agentEditToolName(section);
-    final modelOutput = stage == AgentStage.prepare
-        ? '该栏目的全文**已在对话中**（你本轮早先自己读取的结果），'
-            '本次不再重复读取：不要重复读取已提供的栏目；若还有栏目未读取，'
-            '请补读缺少的栏目，两栏齐全后应用会立刻进入正文。'
-        : '该栏目的全文**已在对话中**（你本轮早先自己读取的结果；'
-            '写正文不会改变状态，只有编辑会），本次不再重复读取：'
-            '请直接从上面已有的 `<${section.tag}>` 块**逐字复制** `before` 锚点，'
-            '并在本回合直接按清单调用对应编辑器（本栏用 $editTool；两栏都要改时'
-            '在**同一次响应**中一并发出）。';
+    final modelOutput = language.isEnglish
+        ? (stage == AgentStage.prepare
+              ? 'The full text of this section is **already in the '
+                    'conversation** (you read it earlier this round). Do not '
+                    'read it again. If any section is still unread, read the '
+                    'missing one; once both sections are present the app will '
+                    'start the body immediately.'
+              : 'The full text of this section is **already in the '
+                    'conversation** (you read it earlier this round; writing '
+                    'the body does not change state, only edits do). Do not '
+                    'read it again: copy the `before` anchor **verbatim** from '
+                    'the existing `<${section.tag}>` block above, and call the '
+                    'matching editor in this turn according to the checklist '
+                    '(use $editTool for this section; if both sections need '
+                    'edits, issue them in the **same response**).')
+        : (stage == AgentStage.prepare
+              ? '该栏目的全文**已在对话中**（你本轮早先自己读取的结果），'
+                    '本次不再重复读取：不要重复读取已提供的栏目；若还有栏目'
+                    '未读取，请补读缺少的栏目，两栏齐全后应用会立刻进入正文。'
+              : '该栏目的全文**已在对话中**（你本轮早先自己读取的结果；'
+                    '写正文不会改变状态，只有编辑会），本次不再重复读取：'
+                    '请直接从上面已有的 `<${section.tag}>` 块**逐字复制** '
+                    '`before` 锚点，并在本回合直接按清单调用对应编辑器'
+                    '（本栏用 $editTool；两栏都要改时在**同一次响应**中'
+                    '一并发出）。');
     return AgentToolOutcome(
       name: tc.name,
       callId: tc.id,
@@ -1466,11 +1507,19 @@ class AgentRoundRunner {
       argsSummary: summary,
       subject: subject,
       applied: false,
-      message: '状态编辑只允许在第二步维护执行，本次未执行',
-      modelOutput:
-          '状态编辑只允许在第二步「状态维护」执行；第一步只做调研和正文。'
-          '本轮 ${section.label} 的维护指令会在正文写完后单独下发，'
-          '现在不要编辑状态，请继续完成正文。',
+      message: language.isEnglish
+          ? 'State edits are only allowed in the second maintenance step'
+          : '状态编辑只允许在第二步维护执行，本次未执行',
+      modelOutput: language.isEnglish
+          ? 'State edits are allowed only in the second step, "state '
+                'maintenance"; the first step is research and body only. The '
+                'maintenance instruction for '
+                '${section.modelLabel(language)} this round will be sent '
+                'separately after the body is written. Do not edit state now; '
+                'finish the body.'
+          : '状态编辑只允许在第二步「状态维护」执行；第一步只做调研和正文。'
+                '本轮 ${section.label} 的维护指令会在正文写完后单独下发，'
+                '现在不要编辑状态，请继续完成正文。',
       isStateTool: false,
     );
   }
@@ -1487,11 +1536,19 @@ class AgentRoundRunner {
       argsSummary: summary,
       subject: subject,
       applied: false,
-      message: '状态维护只维护世界状态与记忆总结，维护步不联网',
-      modelOutput:
-          '这是第二步「状态维护」：只能维护世界状态与记忆总结，不能联网搜索或'
-          '打开页面。请在同一次响应中一并调用 narrchat_editWorldState 更新世界'
-          '状态、用 narrchat_editHistory 追加本轮记忆条目。',
+      message: language.isEnglish
+          ? 'Maintenance only updates world state and memory summary; no web '
+                'access'
+          : '状态维护只维护世界状态与记忆总结，维护步不联网',
+      modelOutput: language.isEnglish
+          ? 'This is the second step, "state maintenance": only the world '
+                'state and memory summary may be maintained; do not search '
+                'the web or open pages. In the same response, call '
+                'narrchat_editWorldState to update the world state and '
+                'narrchat_editHistory to append this round\'s memory entry.'
+          : '这是第二步「状态维护」：只能维护世界状态与记忆总结，不能联网搜索或'
+                '打开页面。请在同一次响应中一并调用 narrchat_editWorldState 更新'
+                '世界状态、用 narrchat_editHistory 追加本轮记忆条目。',
       isStateTool: false,
     );
   }
@@ -1528,7 +1585,9 @@ class AgentRoundRunner {
         argsSummary: summary,
         subject: subject,
         applied: false,
-        message: '未知工具：${tc.name}',
+        message: language.isEnglish
+            ? 'Unknown tool: ${tc.name}'
+            : '未知工具：${tc.name}',
         isStateTool: isStateTool,
       );
     }

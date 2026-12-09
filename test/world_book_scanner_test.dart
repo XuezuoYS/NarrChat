@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:narrchat/models/prompt_language.dart';
 import 'package:narrchat/models/round.dart';
 import 'package:narrchat/models/world_book_entry.dart';
 import 'package:narrchat/services/world_book_scanner.dart';
@@ -66,6 +67,26 @@ void main() {
         entries: const [entry],
       );
       expect(result, contains('青云宗是北域的修仙大派。'));
+    });
+
+    test('英文模式只注入条目正文，不注入中文关键词标签', () {
+      const scanner = WorldBookScanner();
+      const entry = WorldBookEntry(
+        id: 1,
+        bookUuid: 'b1',
+        keyword: '青云宗',
+        content: 'The sect stands in the north.',
+        isActive: true,
+      );
+      final result = scanner.scan(
+        userInput: '我到了青云宗',
+        historyRounds: const [],
+        entries: const [entry],
+        language: PromptLanguage.en,
+      );
+      expect(result, 'The sect stands in the north.');
+      expect(result, isNot(contains('关键词')));
+      expect(result, isNot(contains('青云宗')));
     });
   });
 }

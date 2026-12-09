@@ -1,3 +1,4 @@
+import '../../../models/prompt_language.dart';
 import 'agent_state_working_copy.dart';
 import 'state_tools.dart';
 
@@ -22,19 +23,39 @@ enum StateGapKind {
 
 /// 单个缺口：同时给出面向模型的指令行 [modelText] 与面向用户的提示行 [uiText]。
 class StateGap {
-  const StateGap({required this.kind, required this.section});
+  const StateGap({
+    required this.kind,
+    required this.section,
+    this.language = PromptLanguage.zh,
+  });
 
   final StateGapKind kind;
 
   /// 缺口所属栏目。
   final AgentStateSection section;
 
-  /// 面向模型：**简明中文**（v3 口径：撤销中英双语，英文只保留工具名与状态块标签）。
+  /// 面向模型文案的语言（默认中文；与 system / 工具定义保持一致）。
+  final PromptLanguage language;
+
+  /// 面向模型：默认中文；英文模式给英文（协议块标签保持中文）。
   ///
   /// 工具名按栏目取（栏目拆分后，「该调哪个编辑器」本身也是信息）。
   /// 文案里保留 `<${section.tag}>` 小写标签，维护回合清单的优先级排序依赖它。
   String get modelText {
     final editTool = agentEditToolName(section);
+    if (language.isEnglish) {
+      return switch (kind) {
+        StateGapKind.sectionUntouched =>
+          'The "<${section.tag}>" section was neither edited nor declared '
+              'unchanged this round. Call $editTool for it once (if it truly '
+              'did not change, use `op=noChange` with a non-empty `reason`).',
+        StateGapKind.sectionUnchanged =>
+          'The "<${section.tag}>" section is byte-for-byte identical to the '
+              'previous round, but the plot has advanced. Use $editTool with '
+              'anchors copied from the latest read result to make a **real** '
+              'edit.',
+      };
+    }
     return switch (kind) {
       StateGapKind.sectionUntouched =>
         '「<${section.tag}>」栏目本轮既没编辑、也没声明无变化。'
@@ -48,9 +69,9 @@ class StateGap {
 
   /// 面向用户：维护回合用尽后仍存在的缺项（常驻提示）。
   String get uiText => switch (kind) {
-        StateGapKind.sectionUntouched => '${section.label}本轮未更新',
-        StateGapKind.sectionUnchanged => '${section.label}本轮无实际变化',
-      };
+    StateGapKind.sectionUntouched => '${section.label}本轮未更新',
+    StateGapKind.sectionUnchanged => '${section.label}本轮无实际变化',
+  };
 }
 
 /// 判定本轮状态维护缺口（返回空列表 = 维护步没有待修项）。
@@ -61,13 +82,20 @@ class StateGap {
 List<StateGap> inspectState({
   required AgentStateWorkingCopy copy,
   List<AgentStateSection>? sections,
+  PromptLanguage language = PromptLanguage.zh,
 }) {
   final gaps = <StateGap>[];
   for (final section in sections ?? AgentStateSection.values) {
     final touched = copy.touchedSections.contains(section);
     final declared = copy.declaredUnchanged.containsKey(section);
     if (!touched && !declared) {
-      gaps.add(StateGap(kind: StateGapKind.sectionUntouched, section: section));
+      gaps.add(
+        StateGap(
+          kind: StateGapKind.sectionUntouched,
+          section: section,
+          language: language,
+        ),
+      );
       continue;
     }
     // 做过真实编辑却整栏一字未动（set 回原值 / 删了又加回来）：视为无效编辑。
@@ -77,7 +105,13 @@ List<StateGap> inspectState({
         !declared &&
         section != AgentStateSection.memorySummary &&
         copy.sectionText(section) == copy.sectionBaseText(section)) {
-      gaps.add(StateGap(kind: StateGapKind.sectionUnchanged, section: section));
+      gaps.add(
+        StateGap(
+          kind: StateGapKind.sectionUnchanged,
+          section: section,
+          language: language,
+        ),
+      );
     }
   }
   return gaps;

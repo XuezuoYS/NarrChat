@@ -11,6 +11,7 @@ library;
 
 import '../models/book.dart';
 import '../models/mod.dart';
+import '../models/prompt_language.dart';
 import '../models/round.dart';
 import 'agent/state/agent_state_working_copy.dart';
 import 'memory_merge_planner.dart';
@@ -62,6 +63,7 @@ class PromptRequest {
     this.rewrite,
     this.toolNames = const [],
     this.fullCharacterStateRewrite = false,
+    this.language = PromptLanguage.zh,
   });
 
   /// 本书（书籍名 / 分类 / 设定 / 文笔 / 角色类别 / 记忆合并档位等全在内）。
@@ -103,6 +105,12 @@ class PromptRequest {
   ///
   /// 只影响提示词文本；落库策略由 `RoundProvider` 按同一开关决定。
   final bool fullCharacterStateRewrite;
+
+  /// 内置提示词语言（默认中文）。
+  ///
+  /// 只决定**程序内置文案**取哪一版；[book] / [userInput] / [mods] 里的用户内容
+  /// 原样注入，不翻译。输出协议记号（区块标题、记忆占位符）两种语言共用。
+  final PromptLanguage language;
 }
 
 /// 取用 Agent 阶段回合指令所需的上下文（按步骤取用，未用到的字段忽略）。
@@ -114,6 +122,7 @@ class AgentStageRequest {
     this.problems = const [],
     this.fullCharacterStateRewrite = false,
     this.missingSections = const [],
+    this.language = PromptLanguage.zh,
   });
 
   /// 本轮状态工作副本（维护步判定「本轮条目 / 合并是否落地」必需）。
@@ -138,6 +147,9 @@ class AgentStageRequest {
   /// 非空时 [StageDirectiveSource.stagePrepare] 返回补读指令；正文回合则用它
   /// 追加一句补读提醒（调研阶段没能补齐时的最后一道护栏）。
   final List<AgentStateSection> missingSections;
+
+  /// 内置指令语言（默认中文）；阶段指令与 system 必须使用同一语言。
+  final PromptLanguage language;
 }
 
 /// **system**（instructions）文本源。

@@ -55,8 +55,7 @@ String memoryMergedEntryTemplate({
   required int endRound,
   required String startTime,
   required String endTime,
-}) =>
-    '- $startRound - $endRound | $startTime ~ $endTime | {记忆内容}';
+}) => '- $startRound - $endRound | $startTime ~ $endTime | {记忆内容}';
 
 /// Markdown 转义可还原的 ASCII 标点（`\` 后的这些字符视为被转义的字面量）。
 const String _kEscapableAscii = r'\~*_`[]()#!+-.<>|{}';
@@ -86,6 +85,13 @@ const String kMemoryEntryFormatPrecedence =
     '- 【格式优先】记忆条目一律以本格式为准：'
     '若历史旧条目或既有文案中的写法与本格式冲突，忽略旧写法；'
     '旧条目本身保持原样继承、不要改写，本轮新条目必须用本格式。';
+
+/// 英文版「格式优先」声明（模板占位符仍是中文协议记号）。
+const String kMemoryEntryFormatPrecedenceEn =
+    '- [Format precedence] Memory entries always follow this format. If an '
+    'old history entry or existing instruction uses a conflicting form, '
+    'ignore the old form; keep old entries as-is and do not rewrite them. '
+    'The new entry for this round must use this format.';
 
 /// 一条记忆条目：轮次 + 时间 + 内容（三者绑定在一条内）。
 ///
@@ -223,9 +229,9 @@ List<MemoryEntry> parseMemoryEntries(String text) {
 /// 与 [parseMemoryEntries] 共用 [parseMemoryEntryLine]，保证「渲染为卡片」与
 /// 「兜底为原文」的口径完全一致（合并区间行不会再落进兜底文本）。
 List<String> unmatchedMemoryLines(String text) => [
-      for (final line in text.split('\n'))
-        if (line.trim().isNotEmpty && parseMemoryEntryLine(line) == null) line,
-    ];
+  for (final line in text.split('\n'))
+    if (line.trim().isNotEmpty && parseMemoryEntryLine(line) == null) line,
+];
 
 /// 记忆总结中第 [roundIndex] 轮条目的数量（「每轮恰好一条」校验的依据）。
 ///

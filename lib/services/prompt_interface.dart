@@ -27,6 +27,7 @@
 library;
 
 import '../models/agent_mode_level.dart';
+import '../models/prompt_language.dart';
 import 'agent/agent_default_tools.dart';
 import 'agent/fetch_page_tool.dart';
 import 'agent/narr_agent_tool.dart';
@@ -36,6 +37,8 @@ import 'html_search_service.dart';
 import 'prompt_text.dart';
 import 'prompt_v3_build.dart';
 import 'prompt_v3_context.dart';
+import 'prompt_v3_context_en.dart';
+import 'prompt_v3_sections_en.dart';
 import 'prompt_v3_tools.dart';
 
 export 'prompt_text.dart';
@@ -48,6 +51,7 @@ export 'prompt_v3_tools.dart' show promptToolNames;
 class AgentToolsRequest {
   const AgentToolsRequest({
     required this.level,
+    this.language = PromptLanguage.zh,
     this.workingCopy,
     this.useSearch = false,
     this.search,
@@ -62,6 +66,9 @@ class AgentToolsRequest {
   /// 角色状态的两个工具仍保留在 `state/state_tools.dart`（框架保留），
   /// 当前没有任何档位把它们放进 `toolSections`。
   final AgentModeLevel level;
+
+  /// 工具描述 / 参数说明 / 模型反馈的语言（默认中文）。
+  final PromptLanguage language;
 
   /// 状态工具绑定的工作副本；为 null 时不构造状态工具。
   final AgentStateWorkingCopy? workingCopy;
@@ -100,47 +107,63 @@ abstract interface class PromptInterface
         StageDirectiveSource,
         AgentToolSource {}
 
-/// **v3 聚合实现**：system = [PromptV3Build]，上下文 = [PromptV3Context]，
-/// 工具 = `prompt_v3_tools.listPromptTools`。
+/// **v3 聚合实现**：system = [PromptV3Build]（中文）/ [PromptV3BuildEn]（英文），
+/// 上下文 = `PromptV3Context` / `PromptV3ContextEn`，工具 =
+/// `prompt_v3_tools.listPromptTools`。
 ///
 /// 三个实现类各自只做一件事（拼 system / 拼上下文 / 列工具），这里按接口把它们
-/// 串起来；不写任何文案，也不做额外过滤。
+/// 串起来；不写任何文案，也不做额外过滤。语言由请求对象上的
+/// [PromptLanguage] 决定，结构 / 工具顺序 / 协议记号共用。
 class PromptV3 implements PromptInterface {
   const PromptV3();
 
   static const PromptV3Build _build = PromptV3Build();
+  static const PromptV3BuildEn _buildEn = PromptV3BuildEn();
   static const PromptV3Context _context = PromptV3Context();
+  static const PromptV3ContextEn _contextEn = PromptV3ContextEn();
 
   @override
-  String system(PromptRequest request) => _build.system(request);
+  String system(PromptRequest request) => request.language.isEnglish
+      ? _buildEn.system(request)
+      : _build.system(request);
 
   @override
   List<PromptSection> systemSections(PromptRequest request) =>
-      _build.systemSections(request);
+      request.language.isEnglish
+      ? _buildEn.systemSections(request)
+      : _build.systemSections(request);
 
   @override
-  String user(PromptRequest request) => _context.user(request);
+  String user(PromptRequest request) => request.language.isEnglish
+      ? _contextEn.user(request)
+      : _context.user(request);
 
   @override
-  String stagePrepare(AgentStageRequest request) =>
-      _context.stagePrepare(request);
+  String stagePrepare(AgentStageRequest request) => request.language.isEnglish
+      ? _contextEn.stagePrepare(request)
+      : _context.stagePrepare(request);
 
   @override
-  String stageStory(AgentStageRequest request) => _context.stageStory(request);
+  String stageStory(AgentStageRequest request) => request.language.isEnglish
+      ? _contextEn.stageStory(request)
+      : _context.stageStory(request);
 
   @override
-  String stageState(AgentStageRequest request) => _context.stageState(request);
+  String stageState(AgentStageRequest request) => request.language.isEnglish
+      ? _contextEn.stageState(request)
+      : _context.stageState(request);
 
   @override
   List<NarrAgentTool> tools(AgentToolsRequest request) => listPromptTools(
-        level: request.level,
-        workingCopy: request.workingCopy,
-        useSearch: request.useSearch,
-        search: request.search,
-        webSearch: request.webSearch,
-        fetchPage: request.fetchPage,
-        handlers: request.handlers,
-      );
+    level: request.level,
+    language: request.language,
+    workingCopy: request.workingCopy,
+    useSearch: request.useSearch,
+    search: request.search,
+    webSearch: request.webSearch,
+    fetchPage: request.fetchPage,
+    handlers: request.handlers,
+  );
 }
 
 // -----------------------------------------------------------------------------

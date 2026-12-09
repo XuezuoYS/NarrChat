@@ -39,15 +39,21 @@
 
 ### 工具描述文案规范（全部工具统一）
 
-- **形态（v3 口径）**：`description` = **准确的书面语**——表述精确、句式完整、术语统一；
+- **默认（中文模式）**：`description` = **准确的书面语**——表述精确、句式完整、术语统一；
   不使用语气词与撒娇口吻；英文只保留**工具名**（`narrchat_*`）、**状态块标签**
   （`<worldState>` / `<memorySummary>`）、`op` 取值与参数名；
   不出现成句英文，也不出现 `【中】` / `[EN]` 一类语言标记；
+- **英文模式**：`description`、参数说明与回传模型的 `content` / `modelOutput` 整段英文；
+  只保留工具名、状态块标签、`op` 取值、协议标题（`## 当前时间` 等）与记忆模板占位符。
+  不得用中文写半句、不得把两种语言拼在一条提示里。规则见 `docs/prompt_language.md`；
 - **同一口径覆盖所有模型面向文本**：除各工具的 `description` 外（四个状态工具
   的文案），还包括
-  状态快照块头（`AgentStateWorkingCopy._renderSections`，单行中文声明）、缺口指令
-  `StateGap.modelText`、各类「本次未执行」拒绝说明（`AgentRoundRunner`）——
-  一律使用准确的书面语、无语言标记；
+  状态快照块头（`AgentStateWorkingCopy._renderSections`，单行声明）、缺口指令
+  `StateGap.modelText`、各类「本次未执行」拒绝说明（`AgentRoundRunner`）、
+  搜索 / 打开页结果说明——一律按 `PromptLanguage` 取同一语言的完整句子；
+- **UI 摘要不整体跟随**：工具卡片的 `summary`、维护警告等面向用户的文字默认仍是
+  中文；状态编辑的 `message` 例外——它与回传模型的 `detail` 同语言，英文模式下
+  卡片摘要也会是英文，避免 UI 与模型各说一套。模型只消费 `content` / `modelOutput`；
 - **单一出处**：联网工具的**全部调用指导只在 `description` 里**
   （`narrchat_webSearch` 点明「调用后必须紧接着用 `narrchat_webFetchPage`
   打开最相关的 1~3 个结果页面读正文」，打开页工具点明「拒绝访问时换用其它
@@ -58,8 +64,8 @@
   旧写法 `<时间>` / `<一句话概括>` / `xxx` / `{name}` 已废弃。
   记忆条目的模板与「格式优先」行是跨文件常量（真源 =
   `lib/utils/memory_entry_format.dart` 的 `kMemoryEntryFormat` /
-  `kMemoryEntryFormatPrecedence`）：与历史旧条目 / 既有文案的写法冲突时以新格式
-  为准，旧条目本身原样继承、不改写。
+  `kMemoryEntryFormatPrecedence` / `kMemoryEntryFormatPrecedenceEn`）：与历史旧条目 /
+  既有文案的写法冲突时以新格式为准，旧条目本身原样继承、不改写。
   轮次另容忍**合并区间**（`11~15` / `11-15`，半角 `-`/`~` 与全角 `－`/`～`，
   分隔符前可有被转义的 `\`）：
   解析为一条覆盖区间内各轮的条目（升序归一、保留原分隔符供侧栏徽标展示），
@@ -74,11 +80,12 @@
   例外（不算占位符，不改写）：`<worldState>` / `<memorySummary>` 是读取结果的
   **字面块标签**；
   真源见 `docs/prompt_v3_system.md` 顶部「不举例」与提示词文案文件 `prompt_v3_sections.dart`
-  （Mod 文案不受此约定约束）；
-- **参数 schema 文案**沿用同一简明中文写法（如 `before` / `reason` 的说明）；
-- 契约由 `test/agent_tool_descriptions_test.dart`（工具描述形态与调用指导）、
+  / `prompt_v3_sections_en.dart`（Mod 文案不受此约定约束）；
+- **参数 schema 文案**沿用同一语言写法（如 `before` / `reason` 的说明）；
+- 契约由 `test/agent_tool_descriptions_test.dart`（中文工具描述形态与调用指导）、
+  `test/prompt_english_test.dart`（英文工具描述 / 参数 / 模型反馈与中文边界）、
   `test/state_coverage_test.dart` / `test/agent_state_working_copy_test.dart`
-  （缺口指令、快照块为单行中文、无标记）、`test/memory_entry_format_test.dart`
+  （缺口指令、快照块为单行、无标记）、`test/memory_entry_format_test.dart`
   （条目解析 / 计数）与 `test/prompt_placeholders_test.dart`
   （占位符写法与格式优先级行）守护。
 
@@ -144,8 +151,8 @@ memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」
 
 `inspectState` 只看应用侧事实（`touchedSections` / `declaredUnchanged` /
 `sectionText` 与 `sectionBaseText` 比对），产出
-`StateGap` 列表：每个缺口同时给出面向模型的 `modelText`（**简明中文**、
-不加语言标记，并**点名该栏对应的编辑器**；保留 `<worldState>` 一类小写块标签，
+`StateGap` 列表：每个缺口同时给出面向模型的 `modelText`（默认简明中文，英文模式整段
+英文；**不加语言标记**，并**点名该栏对应的编辑器**；保留 `<worldState>` 一类小写块标签，
 维护回合清单的优先级排序依赖它）与面向用户的 `uiText`。
 模型说「已更新」不算更新。判定范围由调用方传入：当前档位判定**世界状态 + 历史**
 两栏。`sectionUnchanged` 因此对世界状态生效；角色状态随正文携带，**没有工具、
@@ -159,13 +166,13 @@ memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」
   锚点来源，维护回合的重复读取会被护栏拒绝，并要求**第一个维护回合就完成**
   （两个编辑一并发出）；
 - **要求同一次响应中包含多个工具调用**：这条写在所有 Agent 档位共用的
-  `# 状态工具契约：` 块里（`prompt_v3_sections.dart`），调研 / 维护回合指令
-  各再强调一次；读取与编辑多栏都应在同一次响应中一并发出，维护阶段一次提交
-  两个编辑；Chat 模式没有这条文案；
+  `# 状态工具契约：` 块里（`prompt_v3_sections.dart` / `prompt_v3_sections_en.dart`），
+  调研 / 维护回合指令各再强调一次；读取与编辑多栏都应在同一次响应中一并发出，
+  维护阶段一次提交两个编辑；Chat 模式没有这条文案；
 - **不约束思考链**：任何模式都不限定思考的语言与写法；但功能性步骤照旧
   （调研回合读两栏、调研结束后**立刻**写正文、世界 / 记忆只在第二步维护）。
-  回合指令文案见 `prompt_v3_context.dart`（system 侧的状态工具契约见
-  `prompt_v3_sections.dart`）。
+  回合指令文案见 `prompt_v3_context.dart` / `prompt_v3_context_en.dart`（system 侧的
+  状态工具契约见 `prompt_v3_sections.dart` / `prompt_v3_sections_en.dart`）。
 
 ## 命名规范
 
@@ -190,7 +197,8 @@ memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」
 2. 注册：Chat 搜索工具在 `RoundProvider._makeAgentTools`；Agent 状态工具在
    `buildStateTools`（`state/state_tools.dart`，按 `AgentModeProfile.toolSections`
    传入栏目清单，当前清单是世界 + 历史），Agent 工具集 = 注册的状态工具 +
-   联网工具（各步共用同一份 `tools`，保证前缀逐字节一致）；
+   联网工具（各步共用同一份 `tools`，保证前缀逐字节一致）；新工具若面向模型，
+   构造函数 / 工厂要接收 `PromptLanguage`，描述与模型反馈同时准备中 / 英两版；
 3. 新增**档位**：扩展 `AgentModeLevel` + `AgentModeProfile`（提示词模式、
    工具栏目、正文禁用标题、历史消息形态都从档案取）；四个工具与两栏缺口判定
    可以直接复用，只要把对应栏目放进 `toolSections`。若新增**栏目**，还需扩展
@@ -206,6 +214,7 @@ memorySummary]` → 顺序为「读世界、读历史、写世界、写历史」
    与 `test/agent_over_chat_test.dart`（provider 集成：两步请求体、两栏工具与
    统一入库）、`test/wire_messages_test.dart` / `test/ai_response_parser_test.dart`
    （全量模式 4 区块 / 默认模式 3 区块 + `<characterState>` 参考块的历史形态）、
-   `test/raw_dialog_test.dart`（Agent 路径与 RAW 捕获），使用
+   `test/raw_dialog_test.dart`（Agent 路径与 RAW 捕获）、
+   `test/prompt_english_test.dart`（英文描述 / 参数说明 / 模型反馈与中文边界），使用
    `test/helpers/fakes.dart` 公共替身；
 5. 更新本文档与 `docs/agent_mode.md`。

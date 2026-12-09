@@ -12,6 +12,7 @@ import '../models/book.dart';
 import '../models/branch.dart';
 import '../models/branch_copy.dart';
 import '../models/raw_exchange.dart';
+import '../models/prompt_language.dart';
 import '../models/round.dart';
 import '../models/round_generation.dart';
 import '../models/round_send_intent.dart';
@@ -187,24 +188,24 @@ class RoundProvider extends ChangeNotifier {
 
     /// 网络类失败重试间隔（测试可注入零时长）。
     Duration retryDelay = const Duration(milliseconds: 800),
-  })  : _roundsRepo = rounds ?? AppRepositories.instance.rounds,
-        _booksRepo = books ?? AppRepositories.instance.books,
-        _aiService = aiService ?? AiService(),
-        _worldBookScanner = worldBookScanner ?? const WorldBookScanner(),
-        // ignore: prefer_initializing_formals
-        _aiSettingsProvider = aiSettingsProvider,
-        // ignore: prefer_initializing_formals
-        _experimentalSettings = experimentalSettings,
-        // ignore: prefer_initializing_formals
-        _promptSettings = promptSettings,
-        // ignore: prefer_initializing_formals
-        _worldBookProvider = worldBookProvider,
-        // ignore: prefer_initializing_formals
-        _modProvider = modProvider,
-        // ignore: prefer_initializing_formals
-        _cloudSyncProvider = cloudSyncProvider,
-        // ignore: prefer_initializing_formals
-        _retryDelay = retryDelay {
+  }) : _roundsRepo = rounds ?? AppRepositories.instance.rounds,
+       _booksRepo = books ?? AppRepositories.instance.books,
+       _aiService = aiService ?? AiService(),
+       _worldBookScanner = worldBookScanner ?? const WorldBookScanner(),
+       // ignore: prefer_initializing_formals
+       _aiSettingsProvider = aiSettingsProvider,
+       // ignore: prefer_initializing_formals
+       _experimentalSettings = experimentalSettings,
+       // ignore: prefer_initializing_formals
+       _promptSettings = promptSettings,
+       // ignore: prefer_initializing_formals
+       _worldBookProvider = worldBookProvider,
+       // ignore: prefer_initializing_formals
+       _modProvider = modProvider,
+       // ignore: prefer_initializing_formals
+       _cloudSyncProvider = cloudSyncProvider,
+       // ignore: prefer_initializing_formals
+       _retryDelay = retryDelay {
     // 共享搜索服务实例（默认 Agent 工具按书复用，避免重复创建 http client）。
     _searchService = searchService ?? HtmlSearchService();
     _nonStreamReplayer = nonStreamReplayer ?? const NonStreamReplayer();
@@ -302,6 +303,13 @@ class RoundProvider extends ChangeNotifier {
   bool get _fullCharacterStateRewrite =>
       _promptSettings?.fullCharacterStateRewrite ?? false;
 
+  /// 当前内置提示词语言（无设置注入时按默认中文）。
+  ///
+  /// 组装时快照进 [_RoundRequest]，保证同一轮的系统提示词、回合指令、工具定义
+  /// 与 Mod 注入内容使用同一语言；预览与实发共用该快照。
+  PromptLanguage get _promptLanguage =>
+      _promptSettings?.promptLanguage ?? PromptLanguage.zh;
+
   List<Round> get rounds => _roundsView;
 
   /// 当前活动链所属书的 uuid（空串 = 尚未加载任何书）。
@@ -352,8 +360,8 @@ class RoundProvider extends ChangeNotifier {
   /// 指定代维护完成提示的详情后缀（空串 = 无详情 / 不是该代）。
   String maintenanceDetailFor(String generationUuid) =>
       maintenanceCompletedFor(generationUuid)
-          ? (_curGen?.maintenanceCompletedDetail ?? '')
-          : '';
+      ? (_curGen?.maintenanceCompletedDetail ?? '')
+      : '';
 
   /// 某轮当前应用代的提示行（库内 `round_stack.message`）。
   ///
@@ -1135,9 +1143,7 @@ class RoundProvider extends ChangeNotifier {
   ///
   /// 帧骨架由执行器自己产出（`outlineFrames`），首帧走与实发同一组装路径；
   /// Provider 不做任何二次拼合，因此不存在「预览与实发两套规则」。
-  Future<RoundRequestPreview> _previewPlan({
-    required _SendPlan plan,
-  }) async {
+  Future<RoundRequestPreview> _previewPlan({required _SendPlan plan}) async {
     final req = plan.req;
     if (req.agent) {
       final runner = _makeAgentRoundRunner(
@@ -1228,10 +1234,14 @@ class RoundProvider extends ChangeNotifier {
     final scanInput = rewrite == null
         ? userInput
         : '${rewrite.target.userInput}\n$userInput';
+    // 内置文案语言在组装时快照：system / 回合指令 / 工具定义 / Mod 注入内容
+    // 全部使用同一个值；预览与实发共用。
+    final promptLanguage = _promptLanguage;
     final worldBookEntries = _worldBookScanner.scan(
       userInput: scanInput,
       historyRounds: recentRounds,
       entries: _worldBookProvider?.activeEntries ?? const [],
+      language: promptLanguage,
     );
     // 本书启用的 Mod：实时解析并置入前置词/后置词/系统提示词/世界书
     //（Mod 世界书条目与书籍世界书一致：关键词命中才注入，留空则恒定生效）。
@@ -1241,6 +1251,7 @@ class RoundProvider extends ChangeNotifier {
             bookUuid: book.uuid,
             userInput: scanInput,
             historyRounds: recentRounds,
+            language: promptLanguage,
           );
     // 模式与协议**正交**（全解耦）：
     // - agentLevel：实验性档位（关 / Lv.1，默认关闭；Lv.2 已移除）——档位档案
@@ -1266,8 +1277,8 @@ class RoundProvider extends ChangeNotifier {
     final useSearch = settings == null
         ? AiPlatforms.defaultSupportsSearch
         : agentMode
-            ? settings.supportsSearch
-            : (settings.supportsSearch && settings.lastSearch);
+        ? settings.supportsSearch
+        : (settings.supportsSearch && settings.lastSearch);
     // 提示词取用**唯一入口**（`prompt_interface.dart`，当前绑定 v3）：
     // 本轮 system / user 文本与工具集都只经接口取用；报文与历史消息不在此列。
     final promptRequest = PromptRequest(
@@ -1289,6 +1300,8 @@ class RoundProvider extends ChangeNotifier {
       toolNames: promptToolNames(level: agentLevel, useSearch: useSearch),
       // 角色状态：默认只写出场角色、应用合并；开启后全量重写、原样落库。
       fullCharacterStateRewrite: fullCharacterStateRewrite,
+      // 内置提示词语言：system / user / 回合指令同一快照。
+      language: promptLanguage,
     );
     final systemPrompt = promptInterface.system(promptRequest);
 
@@ -1313,6 +1326,7 @@ class RoundProvider extends ChangeNotifier {
       // 全量成品当成输出范例）；开启后回归成品格式。与提示词共用组装时的快照。
       shape: profile.historyShape,
       characterStateAsReference: !fullCharacterStateRewrite,
+      language: promptLanguage,
     );
     final userText = promptInterface.user(promptRequest);
     final userContent = supportsVision
@@ -1385,8 +1399,10 @@ class RoundProvider extends ChangeNotifier {
           // 工具读取 / 编辑都停在「上一轮的状态」。
           roundIndex: targetRoundIndex,
           lastRound: lastRound,
+          language: promptLanguage,
         ),
         useSearch: useSearch,
+        language: promptLanguage,
       );
       final agentValues = AiRequestValues(
         model: model,
@@ -1431,6 +1447,7 @@ class RoundProvider extends ChangeNotifier {
         targetRoundIndex: targetRoundIndex,
         baseRound: lastRound,
         fullCharacterStateRewrite: fullCharacterStateRewrite,
+        promptLanguage: promptLanguage,
       );
     }
 
@@ -1472,6 +1489,7 @@ class RoundProvider extends ChangeNotifier {
         targetRoundIndex: targetRoundIndex,
         baseRound: lastRound,
         fullCharacterStateRewrite: fullCharacterStateRewrite,
+        promptLanguage: promptLanguage,
       );
     }
 
@@ -1507,6 +1525,7 @@ class RoundProvider extends ChangeNotifier {
       targetRoundIndex: targetRoundIndex,
       baseRound: lastRound,
       fullCharacterStateRewrite: fullCharacterStateRewrite,
+      promptLanguage: promptLanguage,
     );
   }
 
@@ -1520,12 +1539,12 @@ class RoundProvider extends ChangeNotifier {
     Book? book,
     List<String>? userImages,
   }) => sendIntent(
-        intent: RoundSendIntent.newRound(
-          userInput: userInput,
-          images: userImages ?? const [],
-        ),
-        book: book,
-      );
+    intent: RoundSendIntent.newRound(
+      userInput: userInput,
+      images: userImages ?? const [],
+    ),
+    book: book,
+  );
 
   /// 按**发送意图**实发（界面「发送 / 提交灰条用途」的唯一实发入口）。
   ///
@@ -1823,8 +1842,8 @@ class RoundProvider extends ChangeNotifier {
       }
       final liveRound = _bookUuid == b.uuid
           ? _rounds
-              .where((r) => r.roundIndex == newRound.roundIndex)
-              .firstOrNull
+                .where((r) => r.roundIndex == newRound.roundIndex)
+                .firstOrNull
           : null;
       if (liveRound != null) {
         _rawByGeneration[liveRound.uuid] = rawExchanges;
@@ -2132,27 +2151,29 @@ class RoundProvider extends ChangeNotifier {
   /// 测试 / 调用方可注入的工具替身在 `promptInterface` 内优先使用。
   List<NarrAgentTool> _agentTools({
     required AgentModeLevel level,
+    required PromptLanguage language,
     AgentStateWorkingCopy? workingCopy,
     bool useSearch = false,
     _BookGenState? gen,
   }) => promptInterface.tools(
     AgentToolsRequest(
-        level: level,
-        workingCopy: workingCopy,
-        useSearch: useSearch,
-        search: _searchService,
-        webSearch: _webSearchTool,
-        fetchPage: _fetchPageTool,
-        handlers: gen == null
-            ? null
-            : AgentToolEventHandlers(
-                onResults: (r) => _handleSearchResults(r, gen),
-                onSearchFail: () => _handleSearchFail(gen),
-                onFetchDone: () => _handleFetchDone(gen),
-                onFetchFail: () => _handleFetchFail(gen),
-                onFetchRefused: () => _handleFetchFail(gen, refused: true),
-                onFetchHop: (h) => _handleFetchHop(h, gen),
-              ),
+      level: level,
+      language: language,
+      workingCopy: workingCopy,
+      useSearch: useSearch,
+      search: _searchService,
+      webSearch: _webSearchTool,
+      fetchPage: _fetchPageTool,
+      handlers: gen == null
+          ? null
+          : AgentToolEventHandlers(
+              onResults: (r) => _handleSearchResults(r, gen),
+              onSearchFail: () => _handleSearchFail(gen),
+              onFetchDone: () => _handleFetchDone(gen),
+              onFetchFail: () => _handleFetchFail(gen),
+              onFetchRefused: () => _handleFetchFail(gen, refused: true),
+              onFetchHop: (h) => _handleFetchHop(h, gen),
+            ),
     ),
   );
 
@@ -2199,6 +2220,7 @@ class RoundProvider extends ChangeNotifier {
   }) {
     final tools = _agentTools(
       level: AgentModeLevel.off,
+      language: req.promptLanguage,
       useSearch: true,
       gen: gen,
     );
@@ -2214,6 +2236,7 @@ class RoundProvider extends ChangeNotifier {
       // 搜索 / 抓取过程事件（UI 展示）互不串书；测试注入的工具优先。
       tools: tools,
       toolSchemas: agentToolSchemas(tools, responses: req.responsesWire),
+      language: req.promptLanguage,
     );
   }
 
@@ -2231,11 +2254,7 @@ class RoundProvider extends ChangeNotifier {
     required void Function(AiStreamChunk chunk)? onChunk,
     required bool Function() isCancelled,
   }) async {
-    final runner = _makeAgentRoundRunner(
-      req: req,
-      gen: gen,
-      call: call,
-    );
+    final runner = _makeAgentRoundRunner(req: req, gen: gen, call: call);
     final workingCopy = runner.workingCopy;
     final values = req.agentValues!;
 
@@ -2301,11 +2320,13 @@ class RoundProvider extends ChangeNotifier {
       // 修改轮：轮号 = 被重写轮，基座 = 其上一轮（工具查询 / 编辑停在上一轮）。
       roundIndex: req.targetRoundIndex,
       lastRound: req.baseRound,
+      language: req.promptLanguage,
     );
     // 工具超集：档位对应的状态工具 + （可选）搜索工具，**各步共用同一批工具**；
     // 同一线路内 schema 逐字一致（缓存前缀），子模型跨协议时按子平台形状另行生成。
     final tools = _agentTools(
       level: req.agentLevel,
+      language: req.promptLanguage,
       workingCopy: workingCopy,
       useSearch: req.useSearch,
       gen: gen,
@@ -2388,6 +2409,8 @@ class RoundProvider extends ChangeNotifier {
       workingCopy: workingCopy,
       // 档位档案：提示词模式、工具栏目、正文契约的唯一映射。
       profile: AgentModeProfile.of(req.agentLevel),
+      // 内置指令 / 模型反馈语言（与 system / 工具定义同一快照）。
+      language: req.promptLanguage,
       memoryMergePlan: req.memoryMergePlan,
       chaining: req.agentChaining,
       compressNonBodyReasoning: _compressNonBodyReasoning,
@@ -2429,24 +2452,24 @@ class RoundProvider extends ChangeNotifier {
     final apiKey = settings?.apiKey ?? AppConfig.defaultApiKeyEffective;
     return (body, stream, onChunk, onRequestBody, isCancelled) =>
         req.responsesWire
-            ? _responsesCapturing(
-                gen: gen,
-                requestBody: body,
-                apiBaseUrl: apiBaseUrl,
-                apiKey: apiKey,
-                stream: stream,
-                onChunk: onChunk,
-                isCancelled: isCancelled ?? () => false,
-              )
-            : _chatCapturing(
-                gen: gen,
-                requestBody: body,
-                apiBaseUrl: apiBaseUrl,
-                apiKey: apiKey,
-                stream: stream,
-                onChunk: onChunk,
-                isCancelled: isCancelled ?? () => false,
-              );
+        ? _responsesCapturing(
+            gen: gen,
+            requestBody: body,
+            apiBaseUrl: apiBaseUrl,
+            apiKey: apiKey,
+            stream: stream,
+            onChunk: onChunk,
+            isCancelled: isCancelled ?? () => false,
+          )
+        : _chatCapturing(
+            gen: gen,
+            requestBody: body,
+            apiBaseUrl: apiBaseUrl,
+            apiKey: apiKey,
+            stream: stream,
+            onChunk: onChunk,
+            isCancelled: isCancelled ?? () => false,
+          );
   }
 
   /// 子模型（第二步状态维护）的真实网络调用。
@@ -2487,9 +2510,9 @@ class RoundProvider extends ChangeNotifier {
   /// 投影里严格早于 [roundIndex] 的全部轮次（虚拟投影：与「先删该轮起投影行」
   /// 的结果一致，供预览 / 实发在**不落库**的前提下算出截断后的请求）。
   List<Round> _projectionBefore(int roundIndex) => [
-        for (final r in _rounds)
-          if (r.roundIndex < roundIndex) r,
-      ];
+    for (final r in _rounds)
+      if (r.roundIndex < roundIndex) r,
+  ];
 
   /// 本轮落库快照（档位差异的唯一处理点，**逐栏拼装**）：
   /// - 世界状态 / 记忆总结 = 工作副本（工具维护的事实）；
@@ -2509,15 +2532,13 @@ class RoundProvider extends ChangeNotifier {
     bool byTool(AgentStateSection section) =>
         profile.toolSections.contains(section);
     return RoundSnapshot(
-      worldState:
-          byTool(AgentStateSection.worldState)
-              ? workingCopy.worldState
-              : parsed.worldState,
+      worldState: byTool(AgentStateSection.worldState)
+          ? workingCopy.worldState
+          : parsed.worldState,
       characterState: parsed.characterState,
-      memorySummary:
-          byTool(AgentStateSection.memorySummary)
-              ? workingCopy.memorySummary
-              : parsed.memorySummary,
+      memorySummary: byTool(AgentStateSection.memorySummary)
+          ? workingCopy.memorySummary
+          : parsed.memorySummary,
       currentTime: parsed.currentTime.isNotEmpty
           ? parsed.currentTime
           : workingCopy.currentTime,
@@ -2692,25 +2713,25 @@ class RoundProvider extends ChangeNotifier {
 
   /// Agent 回合阶段 → RAW 的「步」。
   static RawAgentStep _rawStepOf(AgentStage? stage) => switch (stage) {
-        null => RawAgentStep.none,
-        AgentStage.prepare || AgentStage.story => RawAgentStep.first,
-        AgentStage.state => RawAgentStep.maintenance,
-      };
+    null => RawAgentStep.none,
+    AgentStage.prepare || AgentStage.story => RawAgentStep.first,
+    AgentStage.state => RawAgentStep.maintenance,
+  };
 
   /// Agent 回合阶段 → RAW 的「回合类型」。
   static RawTurnKind _rawTurnKindOf(AgentStage? stage) => switch (stage) {
-        null => RawTurnKind.none,
-        AgentStage.prepare => RawTurnKind.research,
-        AgentStage.story => RawTurnKind.story,
-        AgentStage.state => RawTurnKind.maintenance,
-      };
+    null => RawTurnKind.none,
+    AgentStage.prepare => RawTurnKind.research,
+    AgentStage.story => RawTurnKind.story,
+    AgentStage.state => RawTurnKind.maintenance,
+  };
 
   /// 工具名 → 事件类型（同一工具调用只产生一个事件框；类型决定图标/标题）。
   static AgentEventType _toolEventType(String name) => switch (name) {
-        'narrchat_webSearch' => AgentEventType.search,
-        'narrchat_webFetchPage' => AgentEventType.fetch,
-        _ => AgentEventType.tool,
-      };
+    'narrchat_webSearch' => AgentEventType.search,
+    'narrchat_webFetchPage' => AgentEventType.fetch,
+    _ => AgentEventType.tool,
+  };
 
   /// 工具**流式预览**回调：`output_item.added` / 参数增量到达即创建 / 更新
   /// 工具卡片（与思考块同语义：先流式出现，执行完成后展示结果）。
@@ -3430,6 +3451,12 @@ class _RoundRequest {
   /// `false` = 只写出场角色、按名字合并进上一轮。
   final bool fullCharacterStateRewrite;
 
+  /// 本轮内置提示词语言（组装时快照）。
+  ///
+  /// system / user / Agent 回合指令 / 工具定义 / Mod 注入内容全部按它取版本；
+  /// 「预览请求体」与实发共用同一个值。
+  final PromptLanguage promptLanguage;
+
   const _RoundRequest({
     required this.systemPrompt,
     required this.historyMessages,
@@ -3449,5 +3476,6 @@ class _RoundRequest {
     required this.targetRoundIndex,
     this.baseRound,
     this.fullCharacterStateRewrite = false,
+    this.promptLanguage = PromptLanguage.zh,
   });
 }

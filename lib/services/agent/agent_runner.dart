@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../models/prompt_language.dart';
 import 'agent_activity.dart';
 import '../ai_service.dart';
 import '../request_frame_outline.dart';
@@ -23,17 +24,20 @@ class AgentRunner {
     required this.call,
     this.tools = const [],
     this.maxIterations = 30,
+
     /// 线路协议定制的工具 schema 列表（如 Responses 顶层形态）；为 null 时
     /// 按 OpenAI Chat 兼容的嵌套形态（`function.function`）由 [tools] 生成。
     this.toolSchemas,
     this.reduceReasoningReplay = false,
+    this.language = PromptLanguage.zh,
   });
 
   /// 根据当前 messages / tools 构建请求体（由调用方按预设规则实现）。
   final Map<String, dynamic> Function(
     List<Map<String, dynamic>> messages,
     List<Map<String, dynamic>>? tools,
-  ) buildBody;
+  )
+  buildBody;
 
   /// 执行一次 LLM 调用。
   final Future<AiCallResult> Function(
@@ -42,7 +46,8 @@ class AgentRunner {
     void Function(AiStreamChunk chunk)? onChunk,
     void Function(String requestBody)? onRequestBody,
     bool Function()? isCancelled,
-  ) call;
+  )
+  call;
 
   final List<NarrAgentTool> tools;
   final int maxIterations;
@@ -55,6 +60,9 @@ class AgentRunner {
   /// `AgentRoundRunner` 的 `compressNonBodyReasoning` / `compressAllReasoning`
   /// 控制，当前设置不会传入这里。
   final bool reduceReasoningReplay;
+
+  /// 工具结果 / 错误提示的语言（默认中文）；工具定义由调用方按同一语言构造。
+  final PromptLanguage language;
 
   /// 运行 Agent 循环，返回聚合后的最终结果。
   Future<AiCallResult> run({
@@ -118,8 +126,8 @@ class AgentRunner {
         result.reasoningContent.trim().isNotEmpty
             ? result.reasoningContent
             : (result.content.trim().isNotEmpty
-                ? result.content
-                : 'Continue by calling the requested tool.'),
+                  ? result.content
+                  : 'Continue by calling the requested tool.'),
         reduce: reduceReasoningReplay,
       );
       for (var i = 0; i < result.toolCalls.length; i++) {
@@ -152,8 +160,12 @@ class AgentRunner {
           messages.add(
             toolResultMessage(
               callId: tc.id,
-              content: '工具 ${tc.name} 已连续失败 3 次，请勿再使用该工具，'
-                  '直接基于已有信息继续创作。',
+              content: language.isEnglish
+                  ? 'Tool ${tc.name} has failed 3 times in a row. Do not use '
+                        'it again; continue creating from the information you '
+                        'already have.'
+                  : '工具 ${tc.name} 已连续失败 3 次，请勿再使用该工具，'
+                        '直接基于已有信息继续创作。',
             ),
           );
           continue;
@@ -162,9 +174,9 @@ class AgentRunner {
         final subject = tc.name == 'narrchat_webFetchPage'
             ? (tc.arguments['url'] as String? ?? '')
             : (tc.name.startsWith('narrchat_') &&
-                    tc.name != 'narrchat_webSearch'
-                ? '${tc.name} ${_shortArgs(tc.arguments)}'
-                : (tc.arguments['query'] as String? ?? ''));
+                      tc.name != 'narrchat_webSearch'
+                  ? '${tc.name} ${_shortArgs(tc.arguments)}'
+                  : (tc.arguments['query'] as String? ?? ''));
         onActivity?.call(
           AgentActivity(
             type: tool?.activityType ?? _activityTypeFor(tc.name),
@@ -174,7 +186,12 @@ class AgentRunner {
         );
         final toolResult = tool != null
             ? await tool.run(tc.arguments)
-            : AgentToolResult(success: false, content: '未知工具：${tc.name}');
+            : AgentToolResult(
+                success: false,
+                content: language.isEnglish
+                    ? 'Unknown tool: ${tc.name}'
+                    : '未知工具：${tc.name}',
+              );
         // 仅「工具故障」（网络/超时/解析等）计入连续失败次数；
         // 页面拒绝访问（HTTP 4xx/5xx，refused）非工具故障，不计入。
         if (!toolResult.success && !toolResult.refused) {
@@ -212,33 +229,29 @@ class AgentRunner {
     required String? content,
     required String replayedReasoning,
     required List<Map<String, dynamic>> toolCalls,
-  }) =>
-      {
-        'role': 'assistant',
-        'content': content,
-        if (replayedReasoning.isNotEmpty)
-          'reasoning_content': replayedReasoning,
-        'tool_calls': toolCalls,
-      };
+  }) => {
+    'role': 'assistant',
+    'content': content,
+    if (replayedReasoning.isNotEmpty) 'reasoning_content': replayedReasoning,
+    'tool_calls': toolCalls,
+  };
 
   /// 单个 Chat 形态的工具调用（[arguments] = 已编码的 JSON 文本）。
   static Map<String, dynamic> toolCallJson({
     required String id,
     required String name,
     required String arguments,
-  }) =>
-      {
-        'id': id,
-        'type': 'function',
-        'function': {'name': name, 'arguments': arguments},
-      };
+  }) => {
+    'id': id,
+    'type': 'function',
+    'function': {'name': name, 'arguments': arguments},
+  };
 
   /// 工具结果消息（回传模型）。
   static Map<String, dynamic> toolResultMessage({
     required String callId,
     required String content,
-  }) =>
-      {'role': 'tool', 'tool_call_id': callId, 'content': content};
+  }) => {'role': 'tool', 'tool_call_id': callId, 'content': content};
 
   /// 工具参数短摘要（含中文引号未转义的多值截断，供 UI 提示）。
   static String _shortArgs(Map<String, dynamic> args) {
@@ -270,11 +283,7 @@ class AgentRunner {
         content: null,
         replayedReasoning: replay,
         toolCalls: [
-          toolCallJson(
-            id: '<call_id>',
-            name: '<工具名>',
-            arguments: '<参数 JSON>',
-          ),
+          toolCallJson(id: '<call_id>', name: '<工具名>', arguments: '<参数 JSON>'),
         ],
       ),
       toolResultMessage(callId: '<call_id>', content: '<工具返回内容>'),
@@ -287,13 +296,15 @@ class AgentRunner {
     return [
       RequestFrameOutline(
         label: '工具循环首帧',
-        note: '本轮第一步：system + $historyCount 条历史 + 当前输入'
+        note:
+            '本轮第一步：system + $historyCount 条历史 + 当前输入'
             '，注入工具 schema（工具调用指导全部写在 description 里）。',
         body: buildBody(initialMessages, _toolSchemas),
       ),
       RequestFrameOutline(
         label: '工具循环续接帧',
-        note: '模型请求工具调用时才有：追加思考条目 + assistant(tool_calls) + '
+        note:
+            '模型请求工具调用时才有：追加思考条目 + assistant(tool_calls) + '
             'tool 结果后重发（最多 $maxIterations 帧）。'
             '可用工具：${toolNames.join('、')}。',
         body: buildBody(continuation, _toolSchemas),
