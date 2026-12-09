@@ -5,11 +5,13 @@ import '../config/ai_platforms.dart';
 import '../config/app_config.dart';
 import '../models/ai_platform.dart';
 import '../models/book.dart';
+import '../models/book_creation_image.dart';
 import '../providers/ai_settings_provider.dart';
 import '../providers/book_provider.dart';
 import '../providers/cloud_sync_provider.dart';
 import '../providers/mod_provider.dart';
 import '../services/ai_service.dart';
+import '../services/book_creation/book_creation_image_service.dart';
 import '../services/book_creation/book_creation_runner.dart';
 import '../services/book_creation/book_creation_step.dart';
 import '../services/book_creation/book_creation_writer.dart';
@@ -17,6 +19,7 @@ import '../theme/app_theme.dart';
 import '../utils/formats.dart';
 import '../widgets/app_notice_overlay.dart';
 import '../widgets/book_creation/agent_book_idea_form.dart';
+import '../widgets/book_creation/book_creation_drop_zone.dart';
 import '../widgets/book_creation/book_creation_step_card.dart';
 import '../widgets/island_bar.dart';
 import '../widgets/markdown_editing_controller.dart';
@@ -50,6 +53,14 @@ class AgentBookCreationPage extends StatefulWidget {
 class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
   late final MarkdownEditingController _idea = MarkdownEditingController();
   late final AiService _aiService = widget.aiService ?? AiService();
+
+  /// 随创意附带的参考图片（页面内存对象，不落盘、不入库、不同步）。
+  final List<BookCreationImage> _images = [];
+
+  /// 图片导入状态（+ 号 / 拖拽共用）。
+  bool _isImportingImages = false;
+  int _importDone = 0;
+  int _importTotal = 0;
 
   /// 分步用量（键 = 阶段 + 尝试次数），用于汇总总消耗。
   final Map<String, BookCreationUsage> _stepUsages = {};
@@ -105,6 +116,128 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
     if (empty != _ideaEmpty) {
       setState(() => _ideaEmpty = empty);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 图片附件（仅识图模型）
+  // ---------------------------------------------------------------------------
+
+  /// 当前生效的模型（本页本地选择，不写回全局）。
+  AiModel _currentModel(AiSettingsProvider settings) {
+    final platform = _resolvePlatform(settings);
+    return platform.modelOrFirst(_resolveModelId(platform));
+  }
+
+  /// 切换生成模型：切到非识图模型时同步关闭图片输入并清空已附带的图片。
+  void _onModelSelected(
+    String platformId,
+    String modelId,
+    String? reasoningEffort,
+  ) {
+    final settings = context.read<AiSettingsProvider>();
+    final supportsVision = _platformById(
+      settings,
+      platformId,
+    ).modelOrFirst(modelId).supportsVision;
+    final hadImages = _images.isNotEmpty;
+    setState(() {
+      _platformId = platformId;
+      _modelId = modelId;
+      _reasoningEffort = reasoningEffort;
+      if (!supportsVision) _images.clear();
+    });
+    if (hadImages && !supportsVision) {
+      context.notices.info('当前模型不支持识图，已关闭图片输入并移除已添加的图片');
+    }
+  }
+
+  /// 点击 + 号：打开系统文件选择器导入图片。
+  Future<void> _pickImages() => _importImages(pickFromDevice: true);
+
+  /// 拖拽上传：把文件路径交给同一套校验 / 读取逻辑。
+  Future<void> _importDroppedImages(List<BookCreationImageSource> files) {
+    if (files.isEmpty) return Future<void>.value();
+    return _importImages(pickFromDevice: false, files: files);
+  }
+
+  Future<void> _importImages({
+    required bool pickFromDevice,
+    List<BookCreationImageSource> files = const [],
+  }) async {
+    if (_isImportingImages || _phase != _FlowPhase.idea) return;
+    final settings = context.read<AiSettingsProvider>();
+    if (!_currentModel(settings).supportsVision) return;
+    final service = context.read<BookCreationImageService>();
+    final notices = context.notices;
+    final sizeLimitMb = settings.maxImageSizeMB;
+    final convertJpgToJpeg = settings.convertJpgToJpeg;
+
+    setState(() {
+      _isImportingImages = true;
+      _importDone = 0;
+      _importTotal = pickFromDevice ? 0 : files.length;
+    });
+
+    void onProgress(int done, int total) {
+      if (!mounted) return;
+      setState(() {
+        _importDone = done;
+        _importTotal = total;
+      });
+    }
+
+    try {
+      final result = pickFromDevice
+          ? await service.pickImages(
+              sizeLimitMb: sizeLimitMb,
+              convertJpgToJpeg: convertJpgToJpeg,
+              onProgress: onProgress,
+            )
+          : await service.importFiles(
+              files,
+              sizeLimitMb: sizeLimitMb,
+              convertJpgToJpeg: convertJpgToJpeg,
+              onProgress: onProgress,
+            );
+      if (!mounted) return;
+      _addImages(result.images);
+      if (result.warnings.isNotEmpty) {
+        notices.warning(result.warnings.join('\n'), copyable: true);
+      }
+    } catch (error) {
+      if (mounted) {
+        notices.warning('图片导入失败：$error', copyable: true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isImportingImages = false;
+          _importDone = 0;
+          _importTotal = 0;
+        });
+      }
+    }
+  }
+
+  /// 合并导入结果：按内容指纹去重；非识图模型下直接丢弃（防御性门控）。
+  void _addImages(Iterable<BookCreationImage> images) {
+    if (!mounted || images.isEmpty) return;
+    final settings = context.read<AiSettingsProvider>();
+    if (!_currentModel(settings).supportsVision) return;
+    final known = {for (final image in _images) image.fingerprint};
+    final added = [
+      for (final image in images)
+        if (known.add(image.fingerprint)) image,
+    ];
+    if (added.isEmpty) return;
+    setState(() => _images.addAll(added));
+  }
+
+  void _removeImage(BookCreationImage image) {
+    setState(
+      () =>
+          _images.removeWhere((item) => item.fingerprint == image.fingerprint),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -165,6 +298,10 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
       reasoningEffort: effort,
       thinking: settings.thinkingFor(model),
       streaming: settings.streamingFor(model),
+      // 识图模型才真正发送；图片只在本页内存里，不保存、不同步。
+      images: model.supportsVision
+          ? List<BookCreationImage>.of(_images)
+          : const [],
     );
 
     try {
@@ -410,11 +547,15 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
   // 模型 / 用量解析
   // ---------------------------------------------------------------------------
 
-  AiPlatform _resolvePlatform(AiSettingsProvider settings) {
+  AiPlatform _platformById(AiSettingsProvider settings, String platformId) {
     for (final platform in settings.platforms) {
-      if (platform.id == _platformId) return platform;
+      if (platform.id == platformId) return platform;
     }
     return settings.selectedPlatform;
+  }
+
+  AiPlatform _resolvePlatform(AiSettingsProvider settings) {
+    return _platformById(settings, _platformId);
   }
 
   String _resolveModelId(AiPlatform platform) {
@@ -454,6 +595,15 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
   // ---------------------------------------------------------------------------
 
   Future<bool?> _confirmStart() {
+    final imageCount = _images.length;
+    final content = imageCount > 0
+        ? '你输入的内容不会被保存，只会用于本次生成；'
+              '本次随消息附带 $imageCount 张参考图片，图片同样不保存、不同步。\n\n'
+              '创建会按步骤调用 AI，可能失败并产生 Token 消耗；'
+              '失败后会回到本页，输入内容与图片仍然保留。'
+        : '你输入的内容不会被保存，只会用于本次生成。\n\n'
+              '创建会按步骤调用 AI，可能失败并产生 Token 消耗；'
+              '失败后会回到本页，输入内容仍然保留。';
     return showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -462,11 +612,7 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
         child: AlertDialog(
           key: const ValueKey('agent_book_confirm_dialog'),
           title: const Text('开始创建新书？'),
-          content: const Text(
-            '你输入的内容不会被保存，只会用于本次生成。\n\n'
-            '创建会按步骤调用 AI，可能失败并产生 Token 消耗；'
-            '失败后会回到本页，输入内容仍然保留。',
-          ),
+          content: Text(content),
           actions: [
             TextButton(
               key: const ValueKey('agent_book_confirm_cancel'),
@@ -531,6 +677,7 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
   }
 
   Future<bool?> _confirmCancel({required bool leave}) {
+    final retained = _images.isEmpty ? '输入的创意' : '输入的创意与图片';
     return showDialog<bool>(
       context: context,
       barrierDismissible: true,
@@ -539,8 +686,8 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
         title: Text(leave ? '取消创建并离开？' : '取消创建？'),
         content: Text(
           leave
-              ? '已生成的内容会被丢弃，你输入的创意仍然保留。'
-              : '已生成的内容会被丢弃，输入内容仍然保留，可重新点击开始创建。',
+              ? '已生成的内容会被丢弃，你$retained仍然保留。'
+              : '已生成的内容会被丢弃，$retained仍然保留，可重新点击开始创建。',
         ),
         actions: [
           TextButton(
@@ -583,9 +730,10 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
                   style: const TextStyle(fontSize: 12),
                 ),
                 const SizedBox(height: 6),
-                const Text(
-                  '输入内容仍然保留，可修改创意后重试。',
-                  style: TextStyle(fontSize: 12),
+                Text(
+                  '${_images.isEmpty ? '输入内容' : '输入内容与图片'}仍然保留，'
+                  '可修改创意后重试。',
+                  style: const TextStyle(fontSize: 12),
                 ),
               ],
             ),
@@ -689,6 +837,7 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
     final settings = context.watch<AiSettingsProvider>();
     final platform = _resolvePlatform(settings);
     final modelId = _resolveModelId(platform);
+    final model = platform.modelOrFirst(modelId);
     return PopScope(
       canPop: _phase == _FlowPhase.idea,
       onPopInvokedWithResult: (didPop, _) {
@@ -713,20 +862,29 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
           title: 'Agent 创建新书',
         ),
         body: _phase == _FlowPhase.idea
-            ? AgentBookIdeaForm(
-                controller: _idea,
-                settings: settings,
-                platformId: platform.id,
-                modelId: modelId,
-                reasoningEffort: _reasoningEffort,
-                onModelSelected: (platformId, modelId, effort) {
-                  setState(() {
-                    _platformId = platformId;
-                    _modelId = modelId;
-                    _reasoningEffort = effort;
-                  });
-                },
-                onStart: _ideaEmpty || _busy ? null : _start,
+            // 图片输入（+ 号 / 拖拽）只在识图模型下启用：非识图模型不注册
+            // 拖拽目标，表单里也换成一行「已关闭图片输入」说明。
+            ? BookCreationDropZone(
+                enabled: model.supportsVision,
+                onFilesDropped: _importDroppedImages,
+                child: AgentBookIdeaForm(
+                  controller: _idea,
+                  settings: settings,
+                  platformId: platform.id,
+                  modelId: modelId,
+                  reasoningEffort: _reasoningEffort,
+                  onModelSelected: _onModelSelected,
+                  onStart: _ideaEmpty || _busy || _isImportingImages
+                      ? null
+                      : _start,
+                  supportsVision: model.supportsVision,
+                  images: _images,
+                  isImportingImages: _isImportingImages,
+                  importDone: _importDone,
+                  importTotal: _importTotal,
+                  onPickImages: _pickImages,
+                  onRemoveImage: _removeImage,
+                ),
               )
             : _buildCreationView(context),
       ),
@@ -836,6 +994,25 @@ class _AgentBookCreationPageState extends State<AgentBookCreationPage> {
             ),
           ),
           const SizedBox(width: 8),
+          if (_images.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.image_outlined,
+                    size: 13,
+                    color: colors.placeholder,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    '${_images.length} 张图片',
+                    style: TextStyle(fontSize: 11, color: colors.placeholder),
+                  ),
+                ],
+              ),
+            ),
           Text(
             '不会保存',
             style: TextStyle(fontSize: 11, color: colors.placeholder),

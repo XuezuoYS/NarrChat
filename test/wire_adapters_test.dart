@@ -377,6 +377,25 @@ void main() {
     });
   });
 
+  group('responsesContentFromChat（单条内容块转换）', () {
+    test('纯文本原样返回；vision 内容转 input_text + input_image', () {
+      expect(responsesContentFromChat('你好'), '你好');
+      expect(
+        responsesContentFromChat(const [
+          {'type': 'text', 'text': '看图'},
+          {
+            'type': 'image_url',
+            'image_url': {'url': 'data:image/png;base64,AAA'},
+          },
+        ]),
+        [
+          {'type': 'input_text', 'text': '看图'},
+          {'type': 'input_image', 'image_url': 'data:image/png;base64,AAA'},
+        ],
+      );
+    });
+  });
+
   group('sanitizeAgentItemsForModel（子模型能力降级）', () {
     test('两个开关都关：原样返回（同一个列表，零开销）', () {
       final items = [

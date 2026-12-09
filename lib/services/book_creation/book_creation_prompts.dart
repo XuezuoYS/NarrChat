@@ -22,6 +22,18 @@ class BookCreationPrompts {
 - 不要复制所选 Mod 已经负责的内容（例如 Mod 已经规定了文笔风格，就不要再写一遍）。
 ''';
 
+  /// 创意图文混传时，在【用户创意】正文末尾追加的参考图片说明。
+  ///
+  /// 图片本身走消息 content 的 `image_url` parts（与文字同一帧发送），这里只补
+  /// 一句让模型知道「这些图是本次创意的参考」，避免它忽略图片或当成无关附件。
+  /// 提示词保持中文（与 `docs/prompt_language.md` 的例外约定一致）。
+  String withImageNote({required String idea, required int imageCount}) {
+    return '''
+$idea
+
+（用户还提供了 $imageCount 张参考图片，已在本次消息中附上；请结合图片理解题材、角色形象、画面与氛围。）''';
+  }
+
   /// 阶段 1：标题与类别。
   String titleCategory({required String idea}) {
     return '''

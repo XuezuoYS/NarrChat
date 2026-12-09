@@ -11,10 +11,29 @@
 - 首页右上角加号 → 菜单【创建新书】【Agent 创建新书】；前者仍是原来的新建书籍页。
 - **输入态**：满宽、可自然滚动的 Markdown 高亮输入框（`MarkdownEditingController`）；
   灰字明确提示「输入内容不会被保存」；可单独选择本次使用的生成模型。
+  识图模型可点击 **+ 号**或**直接拖拽**图片作为创意参考（见下节），非识图模型
+  不显示图片入口并关闭拖拽。
 - **创建态**：按步骤展示 5 个内容阶段 + 可能出现的补充轮 + 程序检查；每步有状态、
   流式输出、完成摘要、可展开的生成内容与分步 Token。生成期间可取消。
-- 输入态与创建态在**同一条路由**里切换：失败 / 取消只切回输入态，输入框控制器不销毁，
-  内容天然保留；成功后整条路由被聊天页替换，不残留半路页面。
+- 输入态与创建态在**同一条路由**里切换：失败 / 取消只切回输入态，输入框控制器与
+  图片都不销毁，内容天然保留；成功后整条路由被聊天页替换，不残留半路页面。
+
+## 图片输入（仅识图模型）
+
+- **门控看本次生成模型**：页面里单独选择的模型 `supportsVision` 为 true 才显示
+  + 号 / 缩略条 / 拖拽目标；切到非识图模型时立即清空已添加的图片并提示
+  「已关闭图片输入」。选回识图模型后重新添加即可。
+- **两种入口共用一套导入逻辑**：+ 号走系统文件选择器，Windows 桌面端可直接把
+  图片拖到输入表单（显示「松开以导入图片」浮层）；Android 只提供 + 号。
+- 校验与 Chat 图片一致：仅 `png / jpg / jpeg`，单张上限取「API 设置 → 图片设置」
+  的 `maxImageSizeMB`；`convertJpgToJpeg` 只把 `.jpg` 的 MIME 改写成 `jpeg`
+  （字节不重编码）；同内容按 SHA-256 去重，超限 / 空文件 / 格式不支持逐条提示。
+- **图片不进图片库**：只在页面内存里（`BookCreationImage`），不写入 `user_data/img`，
+  不落库、不进 RAW、不参与云同步；与输入的创意文字完全同口径。
+- **随每个阶段一起发送**：5 个内容阶段与补充轮都会在 user 消息里携带图片
+  （Chat 线路 `image_url`，Responses 线路经适配层转 `input_image`），并在创意末尾
+  补一句「附有 N 张参考图片」的说明。图片在整条流程里只编码一次，各阶段共用。
+- 开始前的二次确认会写明图片同样不保存、不同步；失败 / 取消回到输入态后图片仍在。
 
 ## 模型与请求
 
@@ -81,6 +100,8 @@
 ## 数据与安全
 
 - 输入的创意只在页面内存里，不落库、不写本地配置、不存 RAW；失败草稿不保存。
+- 参考图片同样只在页面内存里：导入时只读取原文件字节，不复制、不写 `img/`、
+  不进数据库和云同步；页面或创建流程结束即释放。
 - 新建的书是正常的书：可编辑、可同步、出现在首页；文笔参考段落与封面为空，
   历史轮数 = 1、记忆总结档位 = 0。
 - 创建成功前不主动触发云同步；失败 / 取消不会留下书或墓碑。
@@ -90,27 +111,32 @@
 | 文件 | 作用 |
 |---|---|
 | `lib/models/book_creation_draft.dart` | 草稿模型、有效世界书 / 角色类别、`toBook` |
+| `lib/models/book_creation_image.dart` | 参考图片（内存字节 + data URL）与导入结果模型 |
 | `lib/services/book_creation/book_creation_step.dart` | 阶段 / 步骤状态 / 用量 / 事件 |
-| `lib/services/book_creation/book_creation_prompts.dart` | 系统提示词、各阶段与补充轮提示词 |
+| `lib/services/book_creation/book_creation_image_service.dart` | + 号 / 拖拽的图片读取与校验（不落盘） |
+| `lib/services/book_creation/book_creation_prompts.dart` | 系统提示词、各阶段与补充轮提示词、图文说明 |
 | `lib/services/book_creation/book_creation_parser.dart` | 标签解析、可见文本 |
-| `lib/services/book_creation/book_creation_runner.dart` | 分步调用、补充轮、取消、用量 |
+| `lib/services/book_creation/book_creation_runner.dart` | 分步调用、补充轮、取消、用量、图片装入消息 |
 | `lib/services/book_creation/book_creation_verifier.dart` | 完整性 + 回读 + 提示词生效校验 |
 | `lib/services/book_creation/book_creation_writer.dart` | 写库与物理回滚 |
-| `lib/screens/agent_book_creation_page.dart` | 输入态 / 创建态、对话框、导航 |
-| `lib/widgets/book_creation/` | 输入表单与步骤卡片 |
+| `lib/screens/agent_book_creation_page.dart` | 输入态 / 创建态、对话框、导航、图片状态 |
+| `lib/widgets/book_creation/` | 输入表单、图片缩略条 / 查看器、拖拽区与步骤卡片 |
 | `lib/services/mods_bundle_builder.dart` | Mod 四段内容拼接（与 `ModProvider` 共用） |
 
 ## 测试
 
 - `test/book_creation_parser_test.dart`：标签解析 / 容错 / Mod 映射 / 可见文本；
-- `test/book_creation_prompts_test.dart`：阶段契约、上下文、Mod 目录、补充轮；
-- `test/book_creation_runner_test.dart`：顺序、双线路、补充轮、失败 / 截断 / 取消、用量；
+- `test/book_creation_prompts_test.dart`：阶段契约、上下文、Mod 目录、补充轮、图文说明；
+- `test/book_creation_image_service_test.dart`：格式 / 大小 / 去重 / 进度 / 不写盘；
+- `test/book_creation_runner_test.dart`：顺序、双线路、图片（识图门控 / 双线路 content）、
+  补充轮、失败 / 截断 / 取消、用量；
 - `test/book_creation_verifier_test.dart`：完整性、回读比对、提示词生效校验；
 - `test/book_creation_writer_test.dart`：成功落库、保留不完整书、数据库错误物理回滚；
 - `test/book_creation_step_card_test.dart`：步骤卡片的运行态流式文本、完成态摘要 / Token、
   展开生成内容、失败原因；
-- `test/agent_book_creation_page_test.dart`：输入契约、成功 / 失败 / 不完整 / 取消 /
-  数据库错误、成功后的设置页与聊天页导航；
+- `test/agent_book_creation_page_test.dart`：输入契约、图片 + 号 / 拖拽 / 移除 / 查看、
+  识图门控与切模型清图、请求携带 data URL、成功 / 失败 / 不完整 / 取消 / 数据库错误、
+  成功后的设置页与聊天页导航；
 - `test/home_layout_test.dart`：加号菜单两个入口。
 
 ## 已知限制
@@ -120,3 +146,5 @@
 - 补充轮不合并部分世界书：需要模型重新输出完整的 `<worldBook>` / `<roleCategories>`
   块，提示词里已明确要求。
 - 本功能不读写「实验性 Agent 模式」档位。
+- 图片随每个阶段（含补充轮）一起发送，图片越多 / 越大，Token 消耗越高；页面不做
+  服务商侧的「单请求图片张数上限」预判，超出时以 API 报错为准。

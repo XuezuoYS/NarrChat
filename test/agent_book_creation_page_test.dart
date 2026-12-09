@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:narrchat/config/ai_platforms.dart';
+import 'package:narrchat/models/ai_platform.dart';
+import 'package:narrchat/models/book_creation_image.dart';
 import 'package:narrchat/models/world_book_entry.dart';
 import 'package:narrchat/providers/ai_settings_provider.dart';
 import 'package:narrchat/providers/book_provider.dart';
@@ -18,18 +21,22 @@ import 'package:narrchat/screens/agent_book_creation_page.dart';
 import 'package:narrchat/screens/chat_screen.dart';
 import 'package:narrchat/services/ai_service.dart';
 import 'package:narrchat/services/app_notice_center.dart';
+import 'package:narrchat/services/book_creation/book_creation_image_service.dart';
 import 'package:narrchat/services/book_creation/book_creation_writer.dart';
 import 'package:narrchat/services/clipboard_paste_service.dart';
 import 'package:narrchat/services/image_import_service.dart';
 import 'package:narrchat/services/sync/image_deletion.dart';
 import 'package:narrchat/services/sync/image_revival.dart';
 import 'package:narrchat/theme/app_theme.dart';
+import 'package:narrchat/widgets/book_creation/book_creation_drop_zone.dart';
+import 'package:narrchat/widgets/book_creation/book_creation_image_strip.dart';
 import 'package:narrchat/widgets/markdown_editing_controller.dart';
 import 'package:provider/provider.dart';
 
 import 'helpers/book_creation_fixtures.dart';
 import 'helpers/chat_harness.dart';
 import 'helpers/fakes.dart';
+import 'helpers/image_fixtures.dart';
 import 'helpers/notice_harness.dart';
 
 /// 「Agent 创建新书」页面测试：输入契约、成功 / 失败 / 不完整 / 取消 / 回滚。
@@ -63,6 +70,8 @@ void main() {
     WidgetTester tester,
     ScriptedAiService ai, {
     BookCreationWriter? writer,
+    AiSettingsProvider? settings,
+    FakeBookCreationImageService? imageService,
     Size size = const Size(1400, 900),
   }) async {
     tester.view.physicalSize = size;
@@ -74,7 +83,7 @@ void main() {
       MultiProvider(
         providers: [
           ChangeNotifierProvider<AiSettingsProvider>(
-            create: (_) => ChatCompatibleSettings(),
+            create: (_) => settings ?? ChatCompatibleSettings(),
           ),
           ChangeNotifierProvider(create: (_) => ExperimentalSettingsProvider()),
           ChangeNotifierProvider(
@@ -92,13 +101,13 @@ void main() {
             ),
           ),
           ChangeNotifierProvider(
-            create: (_) =>
-                BookmarkProvider(repository: stack.repos.bookmark),
+            create: (_) => BookmarkProvider(repository: stack.repos.bookmark),
           ),
           ChangeNotifierProvider(create: (_) => SidebarProvider()),
           ChangeNotifierProvider<CloudSyncProvider>.value(value: cloud),
-          Provider<ImageImportService>(
-            create: (_) => FakeImageImportService(),
+          Provider<ImageImportService>(create: (_) => FakeImageImportService()),
+          Provider<BookCreationImageService>(
+            create: (_) => imageService ?? FakeBookCreationImageService(),
           ),
           Provider<ClipboardPasteService>(
             create: (_) => FakeClipboardPasteService(),
@@ -123,7 +132,8 @@ void main() {
       MaterialPageRoute<void>(
         builder: (_) => AgentBookCreationPage(
           aiService: ai,
-          writer: writer ??
+          writer:
+              writer ??
               BookCreationWriter(
                 books: stack.repos.books,
                 worldBooks: stack.repos.worldBook,
@@ -190,9 +200,7 @@ void main() {
     return field.controller!.text;
   }
 
-  testWidgets('输入页：Markdown 控制器、不保存提示、模型选择、空输入禁用开始', (
-    tester,
-  ) async {
+  testWidgets('输入页：Markdown 控制器、不保存提示、模型选择、空输入禁用开始', (tester) async {
     final ai = ScriptedAiService(completeBookCreationResponses());
     await pumpPage(tester, ai);
 
@@ -202,7 +210,10 @@ void main() {
     expect(field.controller, isA<MarkdownEditingController>());
     expect(find.textContaining('输入内容不会被保存'), findsWidgets);
     expect(find.text('生成模型'), findsOneWidget);
-    expect(find.byKey(const ValueKey('agent_book_start_button')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('agent_book_start_button')),
+      findsOneWidget,
+    );
 
     // 空输入：开始按钮禁用。
     expect(
@@ -238,6 +249,235 @@ void main() {
     expect(fieldFinder, findsOneWidget);
     expect(ai.calls, 0);
     expect(await tester.runAsync(() => stack.repos.books.listBooks()), isEmpty);
+  });
+
+  testWidgets('识图模型：+ 号导入图片、缩略条可查看与移除', (tester) async {
+    final bytes = await makePngBytes(tester);
+    final image = BookCreationImage(
+      fingerprint: 'img-1',
+      bytes: bytes,
+      ext: 'png',
+      name: '参考图.png',
+    );
+    final imageService = FakeBookCreationImageService(
+      pickResults: [
+        BookCreationImageImportResult(images: [image]),
+      ],
+    );
+    final ai = ScriptedAiService(completeBookCreationResponses());
+    await pumpPage(tester, ai, imageService: imageService);
+
+    // 识图模型：显示 + 号，不显示「已关闭」说明。
+    expect(
+      find.byKey(const ValueKey('agent_book_add_image_button')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('agent_book_vision_off_hint')),
+      findsNothing,
+    );
+    expect(find.byType(BookCreationImageStrip), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('agent_book_add_image_button')));
+    await tester.pumpAndSettle();
+
+    // 走页面注入的服务（内存导入），图片出现在缩略条里。
+    expect(imageService.pickCalls, 1);
+    expect(imageService.lastSizeLimitMb, 16);
+    expect(imageService.lastConvertJpgToJpeg, isFalse);
+    expect(find.byType(BookCreationImageStrip), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('book_creation_image_img-1')),
+      findsOneWidget,
+    );
+
+    // 点击缩略图打开查看对话框，关闭后缩略条仍在。
+    await tester.tap(find.byKey(const ValueKey('book_creation_image_img-1')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('参考图.png'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BookCreationImageStrip), findsOneWidget);
+
+    // 移除后缩略条消失。
+    await tester.tap(
+      find.byKey(const ValueKey('book_creation_image_remove_img-1')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(BookCreationImageStrip), findsNothing);
+    await flushNotices(tester);
+  });
+
+  testWidgets('拖拽上传：文件路径交给同一套导入逻辑', (tester) async {
+    final bytes = await makePngBytes(tester);
+    final image = BookCreationImage(
+      fingerprint: 'drag-1',
+      bytes: bytes,
+      ext: 'png',
+      name: '拖拽图.png',
+    );
+    final imageService = FakeBookCreationImageService(
+      fileResults: [
+        BookCreationImageImportResult(images: [image]),
+      ],
+    );
+    final ai = ScriptedAiService(completeBookCreationResponses());
+    await pumpPage(tester, ai, imageService: imageService);
+
+    final zone = tester.widget<BookCreationDropZone>(
+      find.byType(BookCreationDropZone),
+    );
+    expect(zone.enabled, isTrue, reason: '识图模型才注册拖拽目标');
+    zone.onFilesDropped([
+      const BookCreationImageSource(path: 'C:\\tmp\\a.png', name: 'a.png'),
+    ]);
+    await tester.pumpAndSettle();
+
+    expect(imageService.fileCalls, 1);
+    expect(imageService.lastFiles!.single.path, 'C:\\tmp\\a.png');
+    expect(
+      find.byKey(const ValueKey('book_creation_image_drag-1')),
+      findsOneWidget,
+    );
+    await flushNotices(tester);
+  });
+
+  testWidgets('非识图模型：关闭 + 号与拖拽，只显示说明', (tester) async {
+    final ai = ScriptedAiService(completeBookCreationResponses());
+    await pumpPage(tester, ai, settings: TextOnlyModelSettings());
+
+    expect(
+      find.byKey(const ValueKey('agent_book_add_image_button')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('agent_book_vision_off_hint')),
+      findsOneWidget,
+    );
+    final zone = tester.widget<BookCreationDropZone>(
+      find.byType(BookCreationDropZone),
+    );
+    expect(zone.enabled, isFalse, reason: '非识图模型不注册拖拽目标');
+    expect(find.byType(BookCreationImageStrip), findsNothing);
+  });
+
+  testWidgets('切换模型到非识图：移除已添加的图片并提示', (tester) async {
+    final bytes = await makePngBytes(tester);
+    final image = BookCreationImage(
+      fingerprint: 'switch-1',
+      bytes: bytes,
+      ext: 'png',
+      name: '切换图.png',
+    );
+    final imageService = FakeBookCreationImageService(
+      pickResults: [
+        BookCreationImageImportResult(images: [image]),
+      ],
+    );
+    final ai = ScriptedAiService(completeBookCreationResponses());
+    await pumpPage(
+      tester,
+      ai,
+      settings: _SwitchableVisionSettings(),
+      imageService: imageService,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('agent_book_add_image_button')));
+    await tester.pumpAndSettle();
+    expect(find.byType(BookCreationImageStrip), findsOneWidget);
+
+    // 打开模型菜单，切到不支持识图、且不需要再选强度的模型。
+    await tester.tap(find.text('Vision'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('TextOnly'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(BookCreationImageStrip), findsNothing);
+    expect(
+      find.byKey(const ValueKey('agent_book_add_image_button')),
+      findsNothing,
+    );
+    expect(noticeCenter.current?.message, contains('不支持识图'));
+    await flushNotices(tester);
+  });
+
+  testWidgets('开始创建：请求携带图片 data URL，失败返回后图片仍保留', (tester) async {
+    final bytes = await makePngBytes(tester);
+    final image = BookCreationImage(
+      fingerprint: 'request-1',
+      bytes: bytes,
+      ext: 'png',
+      name: '请求图.png',
+    );
+    final imageService = FakeBookCreationImageService(
+      pickResults: [
+        BookCreationImageImportResult(images: [image]),
+      ],
+    );
+    final ai = ScriptedAiService([
+      const ScriptedAiResponse(kBookTitleScript),
+      const ScriptedAiResponse(kBookModsScript),
+      const ScriptedAiResponse('', error: AiException('模拟网络失败')),
+    ]);
+    await pumpPage(tester, ai, imageService: imageService);
+
+    await tester.tap(find.byKey(const ValueKey('agent_book_add_image_button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('agent_book_idea_field')),
+      kBookCreationIdea,
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('agent_book_start_button')));
+    await tester.pumpAndSettle();
+
+    // 二次确认明确告知图片同样不保存、不同步。
+    final confirmDialog = find.byKey(
+      const ValueKey('agent_book_confirm_dialog'),
+    );
+    expect(
+      find.descendant(
+        of: confirmDialog,
+        matching: find.textContaining('1 张参考图片'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: confirmDialog,
+        matching: find.textContaining('图片同样不保存、不同步'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('agent_book_confirm_start')));
+    await tester.pump();
+
+    await waitForFinder(
+      tester,
+      find.byKey(const ValueKey('agent_book_failure_dialog')),
+    );
+
+    // 页面默认使用预置的 Responses 线路：input 里的 user content 是
+    // 「input_text + input_image」数组，data URL 来自内存字节。
+    final input = ai.bodies.first['input'] as List<dynamic>;
+    final user = input.single as Map<String, dynamic>;
+    final content = user['content'] as List<dynamic>;
+    expect((content.first as Map)['type'], 'input_text');
+    expect(
+      (content.first as Map)['text'],
+      allOf(contains(kBookCreationIdea), contains('1 张参考图片')),
+    );
+    final imagePart = content[1] as Map<String, dynamic>;
+    expect(imagePart['type'], 'input_image');
+    expect(imagePart['image_url'], image.dataUrl);
+
+    // 失败返回编辑页：文字与图片都还在，且没有建书 / 触发同步。
+    await tester.tap(find.byKey(const ValueKey('agent_book_failure_back')));
+    await tester.pumpAndSettle();
+    expect(ideaFieldText(tester), kBookCreationIdea);
+    expect(find.byType(BookCreationImageStrip), findsOneWidget);
+    expect(await tester.runAsync(() => stack.repos.books.listBooks()), isEmpty);
+    expect(cloud.triggers, 0);
   });
 
   testWidgets('成功：分步 Token -> 设置页保存 -> 新书聊天页', (tester) async {
@@ -327,10 +567,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('agent_book_failure_back')));
     await tester.pumpAndSettle();
 
-    expect(
-      find.byKey(const ValueKey('agent_book_idea_field')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('agent_book_idea_field')), findsOneWidget);
     expect(ideaFieldText(tester), kBookCreationIdea);
     expect(cloud.triggers, 0);
     expect(await tester.runAsync(() => stack.repos.books.listBooks()), isEmpty);
@@ -444,10 +681,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(
-        of: failureDialog,
-        matching: find.textContaining('已清理'),
-      ),
+      find.descendant(of: failureDialog, matching: find.textContaining('已清理')),
       findsOneWidget,
     );
 
@@ -505,10 +739,35 @@ class _FailingWorldBookRepository extends WorldBookRepository {
   _FailingWorldBookRepository({required super.books});
 
   @override
-  Future<void> replaceAll(
-    String bookUuid,
-    List<WorldBookEntry> entries,
-  ) async {
+  Future<void> replaceAll(String bookUuid, List<WorldBookEntry> entries) async {
     throw StateError('模拟世界书写入失败');
   }
+}
+
+/// 可选「识图 / 非识图」两个模型的设置替身（切换模型的门控用例）。
+///
+/// 两个模型都关掉思考，点选即生效、不用再进强度面板。
+class _SwitchableVisionSettings extends ChatCompatibleSettings {
+  @override
+  List<AiPlatform> get platforms => [
+    AiPlatforms.defaultPlatform.copyWith(
+      models: const [
+        AiModel(
+          id: 'vision',
+          shortLabel: 'Vision',
+          supportsThinking: false,
+          supportsVision: true,
+        ),
+        AiModel(
+          id: 'text-only',
+          shortLabel: 'TextOnly',
+          supportsThinking: false,
+          supportsVision: false,
+        ),
+      ],
+    ),
+  ];
+
+  @override
+  String get selectedModelId => 'vision';
 }

@@ -1,7 +1,11 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:narrchat/config/ai_platforms.dart';
 import 'package:narrchat/models/ai_platform.dart';
 import 'package:narrchat/models/api_type.dart';
+import 'package:narrchat/models/book_creation_image.dart';
 import 'package:narrchat/models/mod.dart';
 import 'package:narrchat/services/ai_service.dart';
 import 'package:narrchat/services/book_creation/book_creation_prompts.dart';
@@ -21,6 +25,7 @@ void main() {
     bool streaming = true,
     bool thinking = true,
     int maxSupplementRounds = 2,
+    List<BookCreationImage> images = const [],
   }) {
     final resolved = platform ?? AiPlatforms.defaultPlatform;
     return BookCreationRunner(
@@ -33,12 +38,36 @@ void main() {
       thinking: thinking,
       streaming: streaming,
       maxSupplementRounds: maxSupplementRounds,
+      images: images,
+    );
+  }
+
+  BookCreationImage sampleImage({
+    String fingerprint = 'img-1',
+    String ext = 'png',
+    String name = 'ref.png',
+  }) {
+    return BookCreationImage(
+      fingerprint: fingerprint,
+      bytes: Uint8List.fromList(const [1, 2, 3]),
+      ext: ext,
+      name: name,
     );
   }
 
   AiPlatform chatPlatform() => AiPlatforms.defaultPlatform.copyWith(
         apiType: ApiType.openAiCompatible,
         baseUrl: 'https://api.example.com',
+      );
+
+  AiPlatform textOnlyPlatform() => AiPlatform(
+        id: 'text-only',
+        displayName: '纯文本平台',
+        apiType: ApiType.openAiCompatible,
+        baseUrl: 'https://api.example.com',
+        models: const [
+          AiModel(id: 'text-only-model', supportsVision: false),
+        ],
       );
 
   test('五个阶段顺序执行、解析成完整草稿并累加用量', () async {
@@ -126,6 +155,86 @@ void main() {
     expect(input, hasLength(1));
     expect((input.single as Map)['role'], 'user');
     expect(first.containsKey('messages'), isFalse);
+  });
+
+  test('识图模型 + Chat 线路：每个阶段都带图片与参考说明', () async {
+    final ai = ScriptedAiService(validScripts());
+    final result = await runnerWith(
+      ai,
+      platform: chatPlatform(),
+      images: [sampleImage()],
+    ).run(
+      idea: kBookCreationIdea,
+      availableMods: [PresetForTest.webNovel],
+    );
+
+    expect(result.remainingProblems, isEmpty);
+    expect(ai.calls, 5);
+    for (final body in ai.bodies) {
+      final messages = body['messages'] as List<dynamic>;
+      expect((messages.first as Map)['role'], 'system');
+      final user = messages.last as Map<String, dynamic>;
+      final content = user['content'] as List<dynamic>;
+      expect(content, hasLength(2));
+      expect((content.first as Map)['type'], 'text');
+      final text = (content.first as Map)['text'] as String;
+      expect(text, contains(kBookCreationIdea));
+      expect(text, contains('1 张参考图片'));
+      final imagePart = content[1] as Map<String, dynamic>;
+      expect(imagePart['type'], 'image_url');
+      final imageUrl = imagePart['image_url'] as Map<String, dynamic>;
+      expect(
+        imageUrl['url'],
+        'data:image/png;base64,${base64Encode(const [1, 2, 3])}',
+      );
+      expect(imageUrl['detail'], 'high');
+    }
+  });
+
+  test('识图模型 + Responses 线路：input 转成 input_text + input_image', () async {
+    final ai = ScriptedAiService(validScripts());
+    await runnerWith(ai, images: [sampleImage()]).run(
+      idea: kBookCreationIdea,
+      availableMods: [PresetForTest.webNovel],
+    );
+
+    expect(ai.wires, everyElement('responses'));
+    for (final body in ai.bodies) {
+      expect(body['instructions'], BookCreationPrompts.system);
+      final input = body['input'] as List<dynamic>;
+      final user = input.single as Map<String, dynamic>;
+      final content = user['content'] as List<dynamic>;
+      expect(content, hasLength(2));
+      expect((content.first as Map)['type'], 'input_text');
+      expect((content.first as Map)['text'], contains('1 张参考图片'));
+      expect(content[1], {
+        'type': 'input_image',
+        'image_url':
+            'data:image/png;base64,${base64Encode(const [1, 2, 3])}',
+      });
+    }
+  });
+
+  test('非识图模型：图片不进入请求，也不追加参考说明', () async {
+    final ai = ScriptedAiService(validScripts());
+    await runnerWith(
+      ai,
+      platform: textOnlyPlatform(),
+      images: [sampleImage()],
+    ).run(
+      idea: kBookCreationIdea,
+      availableMods: [PresetForTest.webNovel],
+    );
+
+    expect(ai.calls, 5);
+    for (final body in ai.bodies) {
+      final messages = body['messages'] as List<dynamic>;
+      final user = messages.last as Map<String, dynamic>;
+      expect(user['content'], isA<String>());
+      expect(user['content'], contains(kBookCreationIdea));
+      expect(user['content'], isNot(contains('参考图片')));
+      expect(body.toString(), isNot(contains('image_url')));
+    }
   });
 
   test('不完整 -> 一次补充轮补全', () async {

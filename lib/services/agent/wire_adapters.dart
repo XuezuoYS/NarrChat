@@ -331,6 +331,13 @@ String _textOnlyContent(List<dynamic> parts) {
 
 /// Chat 内容块 → Responses 内容块（`image_url` → `input_image`、
 /// `text` → `input_text`；非列表原样返回）。
+///
+/// 供「已按 Chat 形态组装消息、但走 Responses 线路」的调用方复用（例如
+/// 一句话创建新书：它需要自己控制 `instructions` 的原文，不能走
+/// [responsesPartsFromChatMessages] 的 system 抽取 / 去空白）。
+Object responsesContentFromChat(Object? content) => _responsesContent(content);
+
+/// 内部实现：见 [responsesContentFromChat]。
 Object _responsesContent(Object? content) {
   if (content is! List) return content ?? '';
   return [

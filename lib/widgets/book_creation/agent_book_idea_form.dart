@@ -1,15 +1,21 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 
+import '../../models/book_creation_image.dart';
 import '../../providers/ai_settings_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/focus_utils.dart';
 import '../model_selector.dart';
 import '../settings/settings_kit.dart';
+import 'book_creation_image_strip.dart';
 
 /// 「Agent 创建新书」输入态的界面：满宽 Markdown 输入框 + 生成模型 + 开始按钮。
 ///
-/// 纯展示组件：文字控制器、模型选择状态、二次确认与流程编排都在页面里，
+/// 纯展示组件：文字控制器、模型选择状态、图片附件、二次确认与流程编排都在页面里，
 /// 这样在「创建态 → 返回编辑」时输入内容不会随子组件销毁而丢失。
+/// 图片输入（+ 号按钮 / 缩略条 / 导入进度）只在 [supportsVision] 时渲染，
+/// 非识图模型位置改为一行「已关闭图片输入」说明。
 class AgentBookIdeaForm extends StatelessWidget {
   const AgentBookIdeaForm({
     super.key,
@@ -20,6 +26,13 @@ class AgentBookIdeaForm extends StatelessWidget {
     required this.reasoningEffort,
     required this.onModelSelected,
     required this.onStart,
+    required this.supportsVision,
+    required this.images,
+    required this.isImportingImages,
+    required this.importDone,
+    required this.importTotal,
+    required this.onPickImages,
+    required this.onRemoveImage,
   });
 
   /// 创意输入框控制器（由页面持有，跨阶段保留内容）。
@@ -45,6 +58,24 @@ class AgentBookIdeaForm extends StatelessWidget {
   /// 开始创建（页面负责二次确认）；空输入时传 null 禁用按钮。
   final VoidCallback? onStart;
 
+  /// 当前生成模型是否支持识图（决定是否渲染图片输入）。
+  final bool supportsVision;
+
+  /// 已附带的参考图片（页面内存对象，不落盘）。
+  final List<BookCreationImage> images;
+
+  /// 是否正在导入图片。
+  final bool isImportingImages;
+
+  final int importDone;
+  final int importTotal;
+
+  /// 点击 + 号打开文件选择器。
+  final VoidCallback onPickImages;
+
+  /// 移除一张已附带的图片。
+  final ValueChanged<BookCreationImage> onRemoveImage;
+
   @override
   Widget build(BuildContext context) {
     final colors = context.narrColors;
@@ -61,31 +92,119 @@ class AgentBookIdeaForm extends StatelessWidget {
           ),
           SettingsCard(
             padding: const EdgeInsets.all(14),
-            child: TextField(
-              key: const ValueKey('agent_book_idea_field'),
-              controller: controller,
-              maxLines: null,
-              minLines: 10,
-              keyboardType: TextInputType.multiline,
-              textAlignVertical: TextAlignVertical.top,
-              onTapOutside: unfocusOnTapOutside,
-              style: TextStyle(
-                fontSize: 14,
-                height: 1.65,
-                color: colors.textPrimary,
-              ),
-              decoration: InputDecoration(
-                border: InputBorder.none,
-                isDense: true,
-                hintText: '例如：一个现代都市里隐藏的妖灵事务所，'
-                    '主角白天是普通大学生，夜里替妖怪处理委托。\n\n'
-                    '输入内容不会被保存',
-                hintStyle: TextStyle(
-                  fontSize: 14,
-                  height: 1.65,
-                  color: colors.placeholder,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  key: const ValueKey('agent_book_idea_field'),
+                  controller: controller,
+                  maxLines: null,
+                  minLines: 10,
+                  keyboardType: TextInputType.multiline,
+                  textAlignVertical: TextAlignVertical.top,
+                  onTapOutside: unfocusOnTapOutside,
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 1.65,
+                    color: colors.textPrimary,
+                  ),
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    isDense: true,
+                    hintText: '例如：一个现代都市里隐藏的妖灵事务所，'
+                        '主角白天是普通大学生，夜里替妖怪处理委托。\n\n'
+                        '输入内容不会被保存',
+                    hintStyle: TextStyle(
+                      fontSize: 14,
+                      height: 1.65,
+                      color: colors.placeholder,
+                    ),
+                  ),
                 ),
-              ),
+                // 待发送图片缩略条 / 导入进度：与 Chat 输入框同一套展示语义。
+                if (isImportingImages)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          importTotal > 0
+                              ? '正在导入图片 $importDone/$importTotal…'
+                              : '正在导入图片…',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(
+                          value: importTotal > 0 ? importDone / importTotal : 0,
+                        ),
+                      ],
+                    ),
+                  )
+                else if (supportsVision && images.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: BookCreationImageStrip(
+                      key: const ValueKey('agent_book_image_strip'),
+                      images: images,
+                      size: 72,
+                      onTapImage: (_, index) =>
+                          showBookCreationImageViewer(context, images, index),
+                      onRemove: onRemoveImage,
+                    ),
+                  ),
+                const SizedBox(height: 10),
+                if (supportsVision)
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        key: const ValueKey('agent_book_add_image_button'),
+                        onPressed: isImportingImages ? null : onPickImages,
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('添加图片'),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          Platform.isWindows
+                              ? '点击 + 或直接把图片拖到这里；'
+                                    '图片只用于本次生成，不保存、不同步'
+                              : '点击 + 选择图片；'
+                                    '图片只用于本次生成，不保存、不同步',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Row(
+                    key: const ValueKey('agent_book_vision_off_hint'),
+                    children: [
+                      Icon(
+                        Icons.image_not_supported_outlined,
+                        size: 15,
+                        color: colors.placeholder,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '当前模型不支持识图，已关闭图片输入'
+                          '（可切换识图模型后使用）',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
             ),
           ),
           const SizedBox(height: 8),
@@ -95,7 +214,7 @@ class AgentBookIdeaForm extends StatelessWidget {
               const SizedBox(width: 5),
               Expanded(
                 child: Text(
-                  '输入内容不会被保存，只用于本次生成',
+                  '输入内容不会被保存，只用于本次生成；图片同样不保存、不同步',
                   style: TextStyle(
                     fontSize: 12,
                     color: colors.textSecondary,

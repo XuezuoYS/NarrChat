@@ -52,6 +52,13 @@ void main() {
     expect(BookCreationPrompts.system, contains('不要提到 AI'));
   });
 
+  test('图文混传：创意末尾追加参考图片说明', () {
+    final text = prompts.withImageNote(idea: idea, imageCount: 2);
+    expect(text, contains(idea));
+    expect(text, contains('2 张参考图片'));
+    expect(text, contains('已在本次消息中附上'));
+  });
+
   test('阶段 1：带创意与标题 / 分类标签', () {
     final prompt = prompts.titleCategory(idea: idea);
     expect(prompt, contains(idea));

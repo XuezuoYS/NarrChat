@@ -24,6 +24,7 @@ import 'screens/database_update_required_app.dart';
 import 'screens/home_screen.dart';
 import 'screens/sync_conflict_page.dart';
 import 'services/app_repositories.dart';
+import 'services/book_creation/book_creation_image_service.dart';
 import 'services/clipboard_paste_service.dart';
 import 'services/manual_licenses_service.dart';
 import 'services/image_import_service.dart';
@@ -283,6 +284,10 @@ class NarrChatApp extends StatelessWidget {
         ChangeNotifierProvider.value(value: notificationSettingsProvider),
         ChangeNotifierProvider(create: (_) => SidebarProvider()),
         Provider<ImageImportService>(create: (_) => PickerImageImportService()),
+        // 「一句话创建新书」的参考图片：只读进内存、不落盘（与 Chat 图片分开）。
+        Provider<BookCreationImageService>(
+          create: (_) => const PickerBookCreationImageService(),
+        ),
         // 剪贴板读取（输入框 Ctrl+V / 右键粘贴，含图片）。
         Provider<ClipboardPasteService>(
           create: (_) => const SystemClipboardPasteService(),

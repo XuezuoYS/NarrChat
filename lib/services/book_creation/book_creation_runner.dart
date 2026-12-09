@@ -1,8 +1,11 @@
 import '../../models/ai_platform.dart';
 import '../../models/book_creation_draft.dart';
+import '../../models/book_creation_image.dart';
 import '../../models/mod.dart';
+import '../agent/wire_adapters.dart';
 import '../ai_request_body_builder.dart';
 import '../ai_service.dart';
+import '../wire_messages.dart';
 import 'book_creation_parser.dart';
 import 'book_creation_prompts.dart';
 import 'book_creation_step.dart';
@@ -43,7 +46,9 @@ class BookCreationRunResult {
 ///   不中断（缺失项由完整性检查 + 补充轮兜底）；
 /// - **只有硬失败才中断**：网络 / API / 超时 / 输出截断 / 用户取消；
 /// - 每次调用的 Token 都累加，分步用量随事件回传给界面；
-/// - 与 `AiSettingsProvider` 解耦：平台 / 模型 / Key / 参数由调用方解析好后注入。
+/// - 与 `AiSettingsProvider` 解耦：平台 / 模型 / Key / 参数由调用方解析好后注入；
+/// - 识图模型可随创意附带参考图片（内存对象，不落盘）：图片只在
+///   [model.supportsVision] 时发送，并随每个阶段的 user 消息一起携带。
 class BookCreationRunner {
   BookCreationRunner({
     required this.aiService,
@@ -54,6 +59,7 @@ class BookCreationRunner {
     required this.reasoningEffort,
     required this.thinking,
     required this.streaming,
+    this.images = const [],
     this.maxSupplementRounds = 2,
     this.parser = const BookCreationParser(),
     this.prompts = const BookCreationPrompts(),
@@ -67,6 +73,11 @@ class BookCreationRunner {
   final String reasoningEffort;
   final bool thinking;
   final bool streaming;
+
+  /// 随创意附带的参考图片（页面内存对象，不落盘、不入库、不同步）。
+  ///
+  /// 只在 [model] 支持识图时真正发送；非识图模型即使传入也按空处理。
+  final List<BookCreationImage> images;
 
   /// 补充轮上限（需求：一到两次）。
   final int maxSupplementRounds;
@@ -92,6 +103,14 @@ class BookCreationRunner {
   }) async {
     var draft = BookCreationDraft.empty;
     var usage = BookCreationUsage.empty;
+    // 图片只在识图模型下发送；整条流程只编码一次，各阶段共用同一份 parts。
+    final imageParts = model.supportsVision
+        ? [for (final image in images) image.toChatPart()]
+        : const <Map<String, dynamic>>[];
+    // 图文混传时在创意末尾补一句说明，模型才知道图片是本次创意的参考。
+    final ideaText = imageParts.isEmpty
+        ? idea
+        : prompts.withImageNote(idea: idea, imageCount: imageParts.length);
 
     Future<void> runStage(
       BookCreationStage stage,
@@ -110,6 +129,7 @@ class BookCreationRunner {
         final call = await _call(
           stage,
           prompt,
+          imageParts: imageParts,
           attempt: attempt,
           onEvent: onEvent,
           isCancelled: isCancelled,
@@ -164,7 +184,7 @@ class BookCreationRunner {
     }
 
     for (final stage in baseStages) {
-      final prompt = _promptFor(stage, idea, draft, availableMods);
+      final prompt = _promptFor(stage, ideaText, draft, availableMods);
       await runStage(stage, prompt);
     }
 
@@ -174,7 +194,7 @@ class BookCreationRunner {
         attempt++) {
       _throwIfCancelled(isCancelled);
       final prompt = prompts.supplement(
-        idea: idea,
+        idea: ideaText,
         draft: draft,
         selectedMods: _selectedMods(draft, availableMods),
         problems: problems,
@@ -199,11 +219,12 @@ class BookCreationRunner {
   Future<({String content, BookCreationUsage usage})> _call(
     BookCreationStage stage,
     String userPrompt, {
+    required List<Map<String, dynamic>> imageParts,
     required int attempt,
     void Function(BookCreationStepEvent event)? onEvent,
     bool Function()? isCancelled,
   }) async {
-    final body = _buildBody(userPrompt);
+    final body = _buildBody(userPrompt, imageParts);
     final contentSb = StringBuffer();
     var lastVisible = '';
 
@@ -260,17 +281,28 @@ class BookCreationRunner {
   }
 
   /// 按平台接入协议构建请求体（两条线路共用同一份参数取值）。
-  Map<String, dynamic> _buildBody(String userPrompt) {
+  ///
+  /// user 消息统一先按 Chat 形态组装（可带 image parts）：Responses 线路只把
+  /// 图片块转成 `input_image`，`instructions` 仍使用系统提示词原文——不经过
+  /// system 抽取 / 去空白，保持与改造前完全一致的请求内容。
+  Map<String, dynamic> _buildBody(
+    String userPrompt,
+    List<Map<String, dynamic>> imageParts,
+  ) {
     final responses = platform.apiType.isResponses;
+    final userContent = userContentWithImageParts(userPrompt, imageParts);
     final values = AiRequestValues(
       model: model.id,
       messages: responses
           ? [
-              {'role': 'user', 'content': userPrompt},
+              {
+                'role': 'user',
+                'content': responsesContentFromChat(userContent),
+              },
             ]
           : [
               {'role': 'system', 'content': BookCreationPrompts.system},
-              {'role': 'user', 'content': userPrompt},
+              {'role': 'user', 'content': userContent},
             ],
       temperature: model.temperature,
       thinking: thinking,

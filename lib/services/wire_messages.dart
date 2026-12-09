@@ -71,7 +71,7 @@ List<Map<String, dynamic>> buildHistoryMessages(
       final imageParts = imagePartsFor?.call(r) ?? const [];
       result.add({
         'role': 'user',
-        'content': _contentWithImages(r.userInput, imageParts),
+        'content': userContentWithImageParts(r.userInput, imageParts),
       });
     }
     result.add({
@@ -134,7 +134,13 @@ String _assistantContent(
 
 /// 组装单条用户消息的 `content`：无图片为纯文本字符串，有图片为
 /// `[{"type":"text",…},{"type":"image_url",…}]` 数组。
-Object _contentWithImages(String text, List<Map<String, dynamic>> imageParts) {
+///
+/// 历史轮次与「一句话创建新书」等请求组装侧共用同一种视觉内容形态；
+/// 调用方给出 OpenAI 兼容的 `image_url` parts（`detail` 由调用方决定）。
+Object userContentWithImageParts(
+  String text,
+  List<Map<String, dynamic>> imageParts,
+) {
   if (imageParts.isEmpty) return text;
   return [
     {'type': 'text', 'text': text},

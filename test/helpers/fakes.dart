@@ -9,6 +9,7 @@ import 'package:narrchat/models/agent_mode_level.dart';
 import 'package:narrchat/models/ai_platform.dart';
 import 'package:narrchat/models/api_type.dart';
 import 'package:narrchat/models/book.dart';
+import 'package:narrchat/models/book_creation_image.dart';
 import 'package:narrchat/models/mod.dart';
 import 'package:narrchat/models/round_generation.dart';
 import 'package:narrchat/models/world_book_entry.dart';
@@ -24,6 +25,7 @@ import 'package:narrchat/services/ai_service.dart';
 import 'package:narrchat/services/app_repositories.dart';
 import 'package:narrchat/services/app_stores.dart';
 import 'package:narrchat/services/book_cover_import_service.dart';
+import 'package:narrchat/services/book_creation/book_creation_image_service.dart';
 import 'package:narrchat/services/clipboard_paste_service.dart';
 import 'package:narrchat/services/debug_database_service.dart';
 import 'package:narrchat/services/debug_file_service.dart';
@@ -377,6 +379,15 @@ class ChatCompatibleSettings extends AiSettingsProvider {
   );
 }
 
+/// 当前选中「不支持识图」的模型（默认平台里的 v4 Pro）。
+///
+/// 页面只从 `platforms` + `selectedModelId` 解析当次生成模型；覆写后者即可
+/// 测「非识图模型关闭图片输入」的门控，无需点开模型菜单。
+class TextOnlyModelSettings extends ChatCompatibleSettings {
+  @override
+  String get selectedModelId => AiPlatforms.deepseekV4Pro.id;
+}
+
 /// 开启 Agent 模式的实验性设置替身（构造注入档位，不触碰真实配置文件）。
 ///
 /// 默认 [AgentModeLevel.lv1]（当前唯一 Agent 档位：世界 + 历史工具 + 正文 4 区块）。
@@ -670,6 +681,65 @@ class FakeImageImportService implements ImageImportService {
     lastConvertJpgToJpeg = convertJpgToJpeg;
     if (_next >= results.length) return const ImageImportResult();
     return results[_next++];
+  }
+}
+
+/// 可控「一句话创建新书」图片导入替身：分别回放选择器 / 拖拽结果。
+///
+/// 与 [FakeImageImportService] 分开：创建页图片只在内存里，返回的是
+/// [BookCreationImage] 而不是 `img/<hash>` 相对路径。
+class FakeBookCreationImageService implements BookCreationImageService {
+  FakeBookCreationImageService({
+    this.pickResults = const [],
+    this.fileResults = const [],
+  });
+
+  /// + 号（文件选择器）每次调用返回的结果，按序读取；耗尽后返回空结果。
+  List<BookCreationImageImportResult> pickResults;
+
+  /// 拖拽导入每次调用返回的结果，按序读取；耗尽后返回空结果。
+  List<BookCreationImageImportResult> fileResults;
+
+  int pickCalls = 0;
+  int fileCalls = 0;
+  int? lastSizeLimitMb;
+  bool? lastConvertJpgToJpeg;
+  List<BookCreationImageSource>? lastFiles;
+
+  int _nextPick = 0;
+  int _nextFile = 0;
+
+  @override
+  Future<BookCreationImageImportResult> pickImages({
+    required int sizeLimitMb,
+    required bool convertJpgToJpeg,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    pickCalls++;
+    lastSizeLimitMb = sizeLimitMb;
+    lastConvertJpgToJpeg = convertJpgToJpeg;
+    if (_nextPick >= pickResults.length) {
+      return const BookCreationImageImportResult();
+    }
+    return pickResults[_nextPick++];
+  }
+
+  @override
+  Future<BookCreationImageImportResult> importFiles(
+    List<BookCreationImageSource> files, {
+    required int sizeLimitMb,
+    required bool convertJpgToJpeg,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    fileCalls++;
+    lastSizeLimitMb = sizeLimitMb;
+    lastConvertJpgToJpeg = convertJpgToJpeg;
+    lastFiles = List.of(files);
+    if (files.isNotEmpty) onProgress?.call(files.length, files.length);
+    if (_nextFile >= fileResults.length) {
+      return const BookCreationImageImportResult();
+    }
+    return fileResults[_nextFile++];
   }
 }
 

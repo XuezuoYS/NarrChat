@@ -237,6 +237,6 @@ void main() {
       findsOneWidget,
       reason: '应进入输入页（满宽 Markdown 输入框）',
     );
-    expect(find.text('输入内容不会被保存，只用于本次生成'), findsOneWidget);
+    expect(find.textContaining('输入内容不会被保存'), findsWidgets);
   });
 }
