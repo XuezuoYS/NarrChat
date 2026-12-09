@@ -158,7 +158,10 @@ class CloudSyncProvider extends ChangeNotifier with WidgetsBindingObserver {
   DateTime Function() _now = DateTime.now;
   bool _lastDataOk = false;
 
-  /// 数据面还原完成后由外层注册（刷新首页 / 重开书）。
+  /// 数据面让**本机数据**发生变化后由外层注册（刷新首页 / 重开书）。
+  ///
+  /// 不只是整份拉取：书架自动合并写墓碑、按墓碑清本机残留也会改掉可见书目，
+  /// 同样会回调（见 [_runLocalDataChanged]）。
   Future<void> Function()? onDataRestored;
 
   /// 同步中弹出「暂停同步 / 采用云端 / 冲突决策」三选一对话框。
@@ -187,6 +190,15 @@ class CloudSyncProvider extends ChangeNotifier with WidgetsBindingObserver {
   int _runAutoLocal = 0;
   int _runAutoRemote = 0;
   bool _runLibraryMerged = false;
+
+  /// 本轮是否改动了「本机可见的书」。
+  ///
+  /// 书架自动合并（写墓碑）与按墓碑清本机残留都可能发生在 `report.pulled == 0`
+  /// 的轮次里：另一端删了书、本机又刚好改过书架时就走合并而不是整份拉取。
+  /// 不记录它的话首页会继续显示一本文件已删、目录只剩墓碑的幻影书——点进去
+  /// 没有轮次，也永远不会被推回云端。
+  bool _runLocalDataChanged = false;
+
   _LibraryMergeRequest? _pendingLibraryMerge;
   List<LibraryBookRow> _runLibraryRows = const [];
   bool _runLibraryRowsLoaded = false;
@@ -406,7 +418,11 @@ class CloudSyncProvider extends ChangeNotifier with WidgetsBindingObserver {
             for (final row in await stores.library.books(includeDeleted: true))
               if (row.isDeleted) row.bookUuid,
           ],
-          purgeLocalBook: (bookUuid) => _repos.books.purgeBookData(bookUuid),
+          purgeLocalBook: (bookUuid) async {
+            if (await _repos.books.purgeBookData(bookUuid)) {
+              _runLocalDataChanged = true;
+            }
+          },
           imagesOf: (unit) async {
             if (!unit.isBook) return const [];
             try {
@@ -444,7 +460,9 @@ class CloudSyncProvider extends ChangeNotifier with WidgetsBindingObserver {
         _dataState = SyncState.success;
       }
 
-      if (report.pulled > 0) {
+      // 整份拉取与「本地书目被改掉」都要让外层重载：自动合并只写墓碑 / 清残留，
+      // 没有 pull，但首页看到的数据确实变了（见 [_runLocalDataChanged]）。
+      if (report.pulled > 0 || _runLocalDataChanged) {
         await onDataRestored?.call();
       }
       _finishConflictRun();
@@ -469,6 +487,7 @@ class CloudSyncProvider extends ChangeNotifier with WidgetsBindingObserver {
     _runAutoLocal = 0;
     _runAutoRemote = 0;
     _runLibraryMerged = false;
+    _runLocalDataChanged = false;
     _pendingLibraryMerge = null;
     _runLibraryRows = const [];
     _runLibraryRowsLoaded = false;
@@ -707,7 +726,10 @@ class CloudSyncProvider extends ChangeNotifier with WidgetsBindingObserver {
     for (final row in result.changedRows) {
       await stores.library.putBook(row);
     }
-    await _repos.books.purgeTombstonedBooks();
+    final purged = await _repos.books.purgeTombstonedBooks();
+    // 合并可能刚落进远端墓碑（清掉本机书库 / 缓存），也可能只是补了一行目录；
+    // 两者都会改变首页看到的内容，记下来让本轮结束统一通知重载。
+    if (result.hasChanges || purged > 0) _runLocalDataChanged = true;
     // 基线改成云端这一代：本地内容与它不同 → 下一轮按「本地有改动」推送。
     await stores.sync.putUnit(
       SyncUnitRow(
@@ -1628,7 +1650,10 @@ class CloudSyncProvider extends ChangeNotifier with WidgetsBindingObserver {
       case BackupUnitKind.book:
         await _repos.books.reviveBook(unit.refUuid);
       case BackupUnitKind.library:
-        await _repos.books.purgeTombstonedBooks();
+        // 拉下来的书架若带墓碑，本机缓存 / 书库会被清掉，首页书目随之变化。
+        if (await _repos.books.purgeTombstonedBooks() > 0) {
+          _runLocalDataChanged = true;
+        }
       case BackupUnitKind.mods:
         break;
     }

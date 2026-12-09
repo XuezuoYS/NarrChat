@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:narrchat/database/cache_store.dart';
 import 'package:narrchat/models/mod.dart';
+import 'package:narrchat/providers/book_provider.dart';
 import 'package:narrchat/providers/cloud_sync_provider.dart';
 import 'package:narrchat/services/cloud_backup/backup_catalog.dart';
 import 'package:narrchat/services/cloud_backup/backup_digest.dart';
@@ -73,10 +75,13 @@ void main() {
   Future<TestStack> putRemoteLibraryFromOtherDevice({
     required String title,
     required int generation,
+    String bookUuid = 'b-cloud',
+    bool deleted = false,
   }) async {
     final localMaster = await stack.stores.library.masterUuid();
     final other = await TestStack.create(prefix: 'sync_e2e_other_');
-    await other.seedBook(uuid: 'b-cloud', title: title);
+    await other.seedBook(uuid: bookUuid, title: title);
+    if (deleted) await other.repos.books.deleteBook(bookUuid);
     await other.stores.library.close();
     final db = await databaseFactory.openDatabase(
       other.paths.libraryDbPath,
@@ -1023,6 +1028,92 @@ void main() {
       reason: '不能把删掉的书推回去',
     );
     expect(await stack.stores.sync.unit('book:$bookUuid'), isNotNull);
+  });
+
+  test('另一端删书、本机书架也改过：自动合并后清掉本机并通知首页重载', () async {
+    final bookUuid = await stack.seedBook(uuid: 'b1', title: '要删的书');
+    await stack.seedRound(bookUuid, roundIndex: 1, aiNarrative: '正文');
+    await stack.seedBook(uuid: 'b-keep', title: '保留的书');
+    await provider.sync();
+
+    // 本机又建了一本 → 书架摘要变了，这一轮会走「自动合并」而不是整份拉取。
+    await stack.seedBook(uuid: 'b-local', title: '本地新书');
+
+    // 另一台设备删掉 b1，推上第 2 代书架快照（带墓碑）。
+    final other = await putRemoteLibraryFromOtherDevice(
+      title: '要删的书',
+      bookUuid: bookUuid,
+      deleted: true,
+      generation: 2,
+    );
+    addTearDown(other.dispose);
+
+    var restoredCalls = 0;
+    // 与 main.dart 同一套接线：回调里重载首页列表。
+    final home = BookProvider(repository: stack.repos.books);
+    await home.loadBooks();
+    expect(
+      home.books.map((book) => book.uuid),
+      containsAll([bookUuid, 'b-keep', 'b-local']),
+      reason: '前置条件：同步前首页确实看得到这本书',
+    );
+    provider.onDataRestored = () async {
+      restoredCalls++;
+      await home.loadBooks();
+    };
+
+    final ok = await provider.sync();
+
+    expect(ok, isTrue);
+    expect(provider.dataError, isNull);
+    expect(provider.conflicts, isEmpty);
+    expect(restoredCalls, 1, reason: '合并写墓碑 / 清本机后书目变了，必须通知首页重载');
+    expect(await stack.stores.books.exists(bookUuid), isFalse);
+    expect((await stack.stores.library.book(bookUuid))!.isDeleted, isTrue);
+    expect(
+      await stack.stores.cache.indexOf(bookUuid),
+      isNull,
+      reason: '列表缓存不能留下幻影行',
+    );
+    expect(
+      (await stack.repos.books.listBooks()).map((book) => book.uuid),
+      isNot(contains(bookUuid)),
+    );
+    expect(
+      home.books.map((book) => book.uuid),
+      isNot(contains(bookUuid)),
+      reason: '首页不能再留着点进去没有轮次的幻影书',
+    );
+  });
+
+  test('本机残留的已删书在同步时被清掉：也要通知首页重载', () async {
+    final bookUuid = await stack.seedBook(uuid: 'b1', title: '旧版残留');
+    await provider.sync();
+    await stack.repos.books.deleteBook(bookUuid);
+    // 模拟旧版本「只打墓碑、没删缓存」的残留：目录已是墓碑，缓存还留着一行。
+    await stack.stores.cache.putIndex(
+      BookIndexRow(bookUuid: bookUuid, title: '旧版残留'),
+    );
+
+    var restoredCalls = 0;
+    provider.onDataRestored = () async => restoredCalls++;
+
+    final ok = await provider.sync();
+
+    expect(ok, isTrue);
+    expect(restoredCalls, 1, reason: '清掉本机残留也算书目变化');
+    expect(await stack.stores.cache.indexOf(bookUuid), isNull);
+  });
+
+  test('没有改动本机书目：同步不空刷首页', () async {
+    await stack.seedBook(uuid: 'b1', title: '普通书');
+    var restoredCalls = 0;
+    provider.onDataRestored = () async => restoredCalls++;
+
+    await provider.sync();
+    await provider.sync();
+
+    expect(restoredCalls, 0, reason: 'push / upToDate 不改本机书目，不该重载');
   });
 
   test('retainDeletedBookBackup：立即整理云端，只留最新一代', () async {
