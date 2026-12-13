@@ -1,18 +1,30 @@
 // NarrChat 发布构建脚本（替代 build_release.bat）。
 //
 // 用法（在项目根目录执行）：
-//   dart run tool/build_release.dart                # 交互菜单
+//   dart run tool/build_release.dart                # 交互向导：先选版本号处理，再选产物
 //   dart run tool/build_release.dart --android      # 仅 Android（CI / 非交互）
 //   dart run tool/build_release.dart --windows      # Windows（setup.exe 壳 + ZIP 便携包）
 //   dart run tool/build_release.dart --zip-only     # Windows 仅 ZIP 便携包
 //   dart run tool/build_release.dart --all          # Android + Windows
-//   dart run tool/build_release.dart --no-bump      # 跳过 build 号自增
+//   dart run tool/build_release.dart --no-bump      # 跳过 build 号自增（仅非交互）
 //   dart run tool/build_release.dart --no-clean     # 跳过构建前的缓存清理（快速增量构建）
-//   dart run tool/build_release.dart --version 1.2.0  # 构建前设置版本号（x.y.z）
+//   dart run tool/build_release.dart --version 1.2.0  # 构建前设置版本号（仅非交互）
 //
-// 流程：
+// 交互向导（所有数字选择都是「回车 = 0」）：
+//   1. 版本号处理
+//      0. 不变版本号，仅 build +1（默认；当前是 beta/rc 时会再问是否把序号 +1，默认 y）
+//      1. patch +1        2. minor +1        3. major +1
+//      4. 变更预发布类型（仅当前是 beta/rc：beta → 正式版 / rc，rc → 正式版）
+//      选 1~3 后还能选：0 直接出正式版（默认）/ 1 新建 beta / 2 新建 rc
+//   2. 构建产物
+//      0. 全部（Android arm64 APK + Windows x64）（默认）
+//      1. 仅 Android arm64 APK
+//      2. 仅 Windows x64（免安装 ZIP + setup.exe 安装包，一起出）
+//   3. 构建成功后打印产物目录直接退出；需要停住时把 [_keepConsoleOpen] 改成 true。
+//
+// 构建流程：
 //   1. 读取 release.yaml（版本号唯一来源：version 显示用 / build = Android versionCode）
-//   2. 选定构建目标后，第一步自动把 build 号 +1 写回 release.yaml，
+//   2. 按向导选择改写 version、把 build +1 写回 release.yaml，
 //      并同步 pubspec.yaml 的 version 字段为 `{version}+{build}`
 //   3. 默认先执行 flutter clean + flutter pub get，彻底清掉构建缓存
 //      （增量缓存的引擎包装源码缺失等报错就是这样避免的；--no-clean 可跳过）
@@ -23,6 +35,8 @@
 //      - Windows: NarrChat_{version}-{build}_windows_x64.zip
 //                 + NarrChat_{version}-{build}_windows_x64-setup.exe
 //                   （Rust + egui 壳，内嵌 Inno Setup 生成的安装包）
+//
+// 版本号规范见 README「版本号规范」：a.b.c / a.b.c-beta.d / a.b.c-rc.d。
 //
 // Windows 安装包需要两套工具：
 //   - Inno Setup（免费，https://jrsoftware.org/isdl.php）：生成内嵌用的安装包；
@@ -48,7 +62,7 @@ import 'package:path/path.dart' as p;
 class ReleaseConfig {
   const ReleaseConfig({required this.version, required this.build});
 
-  /// 语义化版本号（显示用，如 1.2.3）。
+  /// 语义化版本号（显示用，如 1.2.3 / 1.2.3-beta.1）。
   final String version;
 
   /// 构建号（Android versionCode）。
@@ -115,6 +129,183 @@ String syncPubspecVersion(String pubspec, String version, int build) {
     line,
     (m) => 'version: ${buildPubspecVersion(version, build)}',
   );
+}
+
+// ---------------------------------------------------------------------------
+// 语义化版本号（发布脚本用）
+// ---------------------------------------------------------------------------
+
+/// 预发布阶段：beta 早于 rc，正式版没有阶段。
+///
+/// 与 README「版本号规范」和 `lib/utils/app_version.dart` 一致：
+/// `a.b.c` 是正式版，`a.b.c-beta.d` / `a.b.c-rc.d` 是测试版。
+enum PrereleaseStage { beta, rc }
+
+/// 解析后的版本号；只认 `a.b.c` / `a.b.c-beta.d` / `a.b.c-rc.d` 三种写法。
+class ReleaseVersion {
+  const ReleaseVersion({
+    required this.major,
+    required this.minor,
+    required this.patch,
+    this.stage,
+    this.stageNumber = 0,
+  });
+
+  /// 版本号解析规则（不接受 `v` 前缀和 `+build` 元数据）。
+  static final RegExp _pattern = RegExp(
+    r'^(\d+)\.(\d+)\.(\d+)(?:-(beta|rc)\.(\d+))?$',
+  );
+
+  /// 语义号第 1 段（`a.b.c` 的 `a`）。
+  final int major;
+
+  /// 语义号第 2 段（`a.b.c` 的 `b`）。
+  final int minor;
+
+  /// 语义号第 3 段（`a.b.c` 的 `c`）。
+  final int patch;
+
+  /// 预发布阶段；正式版为 null。
+  final PrereleaseStage? stage;
+
+  /// 预发布序号（`-beta.2` 的 2）；正式版为 0。
+  final int stageNumber;
+
+  /// 是否为 beta / rc 测试版。
+  bool get isPrerelease => stage != null;
+
+  /// 解析失败（缺段、多余段、未知阶段、带 `v` 前缀等）返回 null。
+  static ReleaseVersion? tryParse(String raw) {
+    final match = _pattern.firstMatch(raw.trim());
+    if (match == null) return null;
+    return ReleaseVersion(
+      major: int.parse(match.group(1)!),
+      minor: int.parse(match.group(2)!),
+      patch: int.parse(match.group(3)!),
+      stage: switch (match.group(4)) {
+        null => null,
+        'beta' => PrereleaseStage.beta,
+        _ => PrereleaseStage.rc,
+      },
+      stageNumber: match.group(5) == null ? 0 : int.parse(match.group(5)!),
+    );
+  }
+
+  @override
+  String toString() {
+    final currentStage = stage;
+    if (currentStage == null) return '$major.$minor.$patch';
+    return '$major.$minor.$patch-${currentStage.name}.$stageNumber';
+  }
+}
+
+/// 交互向导「版本号处理」的选项（对应输入 0~4）。
+enum VersionChoice {
+  /// 不变版本号，仅 build +1（当前是 beta/rc 时还能选是否增加序号）。
+  buildOnly,
+
+  /// patch +1。
+  patch,
+
+  /// minor +1，patch 归零。
+  minor,
+
+  /// major +1，minor / patch 归零。
+  major,
+
+  /// 变更当前预发布类型（只有当前是 beta / rc 时才可选）。
+  switchStage,
+}
+
+/// 计算交互选择后的版本号文本；返回 null 表示版本号保持不变。
+///
+/// - [VersionChoice.buildOnly]：正式版返回 null；beta / rc 且 [bumpPrerelease]
+///   为真时把序号 +1（`3.3.0-beta.2` → `3.3.0-beta.3`），否则返回 null。
+/// - [VersionChoice.patch] / [minor] / [major]：升语义号并清掉预发布后缀，
+///   [stage] 为 null 出正式版，否则出 `-{stage}.1`。
+/// - [VersionChoice.switchStage]：把当前版本的预发布类型换成 [stage]
+///   （null = 转正式版），序号统一从 1 重来（与 README 里
+///   `3.0.0-beta.4` → `3.0.0-rc.1` 一致）。
+String? resolveNextVersion(
+  ReleaseVersion current, {
+  required VersionChoice choice,
+  PrereleaseStage? stage,
+  bool bumpPrerelease = true,
+}) {
+  switch (choice) {
+    case VersionChoice.buildOnly:
+      if (!current.isPrerelease || !bumpPrerelease) return null;
+      return ReleaseVersion(
+        major: current.major,
+        minor: current.minor,
+        patch: current.patch,
+        stage: current.stage,
+        stageNumber: current.stageNumber + 1,
+      ).toString();
+    case VersionChoice.patch:
+      return _versionWithStage(
+        current.major,
+        current.minor,
+        current.patch + 1,
+        stage,
+      );
+    case VersionChoice.minor:
+      return _versionWithStage(current.major, current.minor + 1, 0, stage);
+    case VersionChoice.major:
+      return _versionWithStage(current.major + 1, 0, 0, stage);
+    case VersionChoice.switchStage:
+      return _versionWithStage(
+        current.major,
+        current.minor,
+        current.patch,
+        stage,
+      );
+  }
+}
+
+/// 用语义号三段 + 可选预发布阶段拼出 `a.b.c` / `a.b.c-{stage}.1`。
+String _versionWithStage(
+  int major,
+  int minor,
+  int patch,
+  PrereleaseStage? stage,
+) {
+  return ReleaseVersion(
+    major: major,
+    minor: minor,
+    patch: patch,
+    stage: stage,
+    stageNumber: stage == null ? 0 : 1,
+  ).toString();
+}
+
+/// 解析向导里的数字选择：空输入取 [defaultChoice]，非法或越界返回 null。
+int? parseNumericChoice(
+  String input, {
+  required int maxChoice,
+  int defaultChoice = 0,
+}) {
+  final text = input.trim();
+  if (text.isEmpty) return defaultChoice;
+  final value = int.tryParse(text);
+  if (value == null || value < 0 || value > maxChoice) return null;
+  return value;
+}
+
+/// 解析 y / n 输入：空输入取 [defaultValue]，其它返回 null。
+bool? parseYesNo(String input, {bool defaultValue = true}) {
+  switch (input.trim().toLowerCase()) {
+    case '':
+      return defaultValue;
+    case 'y':
+    case 'yes':
+      return true;
+    case 'n':
+    case 'no':
+      return false;
+    default:
+      return null;
+  }
 }
 
 /// 生成发布产物的统一基础名，格式：`NarrChat_{version}-{build}_{device}_{arch}`。
@@ -229,11 +420,16 @@ Never _fail(String message) {
   exit(1);
 }
 
-/// 交互模式下等待用户按键后退出，避免双击 .bat 时窗口一闪而过。
-/// CI / 管道输入（无终端）时自动跳过，不阻塞。
-/// 个别非交互上下文 `hasTerminal` 为真但句柄无效（读取抛 StdinException），
-/// 静默跳过以免成功构建后因伪异常以退出码 1 结束。
+/// 构建结束后是否停住等回车，而不是打印完结果直接退出。
+///
+/// 默认 false：构建成功就打印产物目录并结束，适合在终端里连续构建。
+/// 需要双击运行、或想在窗口里看清结果时改成 true。
+const bool _keepConsoleOpen = false;
+
+/// 由 [_keepConsoleOpen] 控制的退出前等待。
+/// 管道输入（无终端）或句柄无效时静默跳过，不阻塞、不抛异常。
 void _waitForExit() {
+  if (!_keepConsoleOpen) return;
   if (!stdin.hasTerminal) return;
   stdout.writeln();
   stdout.write('按回车键退出...');
@@ -305,8 +501,6 @@ String? _cachedFlutterVersion;
 
 enum BuildTarget { android, windows, zipOnly, all }
 
-enum _MenuChoice { android, windows, zipOnly, all, setVersion, exit }
-
 // ---------------------------------------------------------------------------
 // 入口
 // ---------------------------------------------------------------------------
@@ -320,77 +514,31 @@ Future<void> main(List<String> args) async {
   final cli = _parseArgs(args);
   if (cli == null) return; // 帮助 / 参数错误已处理
 
-  if (cli.target != null) {
-    final target = cli.target!;
-    if (target == BuildTarget.all) {
-      await _runBuild(
-        BuildTarget.all,
-        bump: cli.bump,
-        clean: cli.clean,
-        newVersion: cli.version,
-      );
-    } else {
-      await _runBuild(
-        target,
-        bump: cli.bump,
-        clean: cli.clean,
-        newVersion: cli.version,
-      );
-    }
+  final target = cli.target;
+  if (target != null) {
+    // 非交互：命令行指定了产物，直接构建。
+    await _runBuild(
+      target,
+      bump: cli.bump,
+      clean: cli.clean,
+      newVersion: cli.version,
+    );
     _waitForExit();
     return;
   }
 
-  // 交互菜单
-  var bump = true;
-  String? newVersion;
-  while (true) {
-    final choice = await _promptMenu(newVersion: newVersion);
-    switch (choice) {
-      case _MenuChoice.exit:
-        _info('已退出。');
-        return;
-      case _MenuChoice.setVersion:
-        newVersion = _promptVersion();
-        continue;
-      case _MenuChoice.android:
-        await _runBuild(
-          BuildTarget.android,
-          bump: bump,
-          clean: true,
-          newVersion: newVersion,
-        );
-        _waitForExit();
-        return;
-      case _MenuChoice.windows:
-        await _runBuild(
-          BuildTarget.windows,
-          bump: bump,
-          clean: true,
-          newVersion: newVersion,
-        );
-        _waitForExit();
-        return;
-      case _MenuChoice.zipOnly:
-        await _runBuild(
-          BuildTarget.zipOnly,
-          bump: bump,
-          clean: true,
-          newVersion: newVersion,
-        );
-        _waitForExit();
-        return;
-      case _MenuChoice.all:
-        await _runBuild(
-          BuildTarget.all,
-          bump: bump,
-          clean: true,
-          newVersion: newVersion,
-        );
-        _waitForExit();
-        return;
-    }
+  // 交互向导：版本号处理 → 产物选择 → 构建 → 打印产物目录后退出。
+  if (!cli.bump || cli.version != null) {
+    _warn('--no-bump / --version 只用于非交互构建；交互向导会自己询问版本号，这两个参数已忽略。');
   }
+  final plan = _promptBuildPlan(clean: cli.clean);
+  await _runBuild(
+    plan.target,
+    bump: true,
+    clean: cli.clean,
+    newVersion: plan.version,
+  );
+  _waitForExit();
 }
 
 // ---------------------------------------------------------------------------
@@ -456,75 +604,217 @@ void _printUsage() {
   _print('''
 NarrChat 发布构建脚本
 用法：
-  dart run tool/build_release.dart                 交互菜单
+  dart run tool/build_release.dart                 交互向导：先选版本号处理，再选产物
   dart run tool/build_release.dart --android       仅 Android arm64 APK
   dart run tool/build_release.dart --windows       Windows（Rust 壳 setup.exe + ZIP）
   dart run tool/build_release.dart --zip-only      Windows 仅 ZIP 便携包
   dart run tool/build_release.dart --all           Android + Windows
-  dart run tool/build_release.dart --no-bump       跳过 build 号自增
+  dart run tool/build_release.dart --no-bump       跳过 build 号自增（仅非交互）
   dart run tool/build_release.dart --no-clean      跳过构建前的缓存清理
-  dart run tool/build_release.dart --version 1.2.0 构建前设置版本号（x.y.z）
+  dart run tool/build_release.dart --version 1.2.0 构建前设置版本号（仅非交互）
 
 产物输出目录：<项目根>/release
 每次构建默认先执行 flutter clean + flutter pub get；需要快速增量构建时加 --no-clean。
+交互向导里所有数字选择直接回车 = 0。
 ''');
 }
 
 // ---------------------------------------------------------------------------
-// 交互菜单
+// 交互向导：版本号处理 → 构建产物
 // ---------------------------------------------------------------------------
 
-Future<_MenuChoice> _promptMenu({String? newVersion}) async {
-  while (true) {
-    final cfg = _loadConfig();
-    _print('============================================', color: _ansiCyan);
-    _print('  NarrChat Release 构建脚本', color: _ansiCyan, bold: true);
-    _print('============================================', color: _ansiCyan);
-    _print('  1. Android arm64 APK');
-    _print('  2. Windows（Rust 壳 setup.exe + ZIP 便携包）');
-    _print('  3. Windows ZIP 便携包（免安装）');
-    _print('  4. 全部构建');
-    _print('  5. 设置版本号');
-    _print('  0. 退出');
-    _print('============================================');
-    _print('  产物输出目录：${_releaseDir.path}');
-    _print('  每次构建前自动清理 Flutter 缓存（--no-clean 可跳过）');
-    _print('  当前版本：${cfg.version}  (build ${cfg.build})');
-    // 已设置新版本号时，展示构建后即将使用的版本（交互模式下 build 恒会 +1）。
-    if (newVersion != null && newVersion.isNotEmpty) {
-      _print('  构建后新版本号：$newVersion  (build ${cfg.build + 1})');
-    }
-    _print('============================================');
-    stdout.write('请选择 (0/1/2/3/4/5): ');
-    final input = stdin.readLineSync()?.trim() ?? '';
-    switch (input) {
-      case '0':
-        return _MenuChoice.exit;
-      case '1':
-        return _MenuChoice.android;
-      case '2':
-        return _MenuChoice.windows;
-      case '3':
-        return _MenuChoice.zipOnly;
-      case '4':
-        return _MenuChoice.all;
-      case '5':
-        return _MenuChoice.setVersion;
-      default:
-        _error('无效输入，请重新选择。');
-    }
+/// 向导选出的构建计划。
+class _BuildPlan {
+  const _BuildPlan({required this.target, this.version});
+
+  final BuildTarget target;
+
+  /// 要写回 release.yaml 的新版本号；null 表示沿用当前版本号。
+  final String? version;
+}
+
+/// 交互向导：先选版本号怎么变，再选这一次构建哪些产物。
+///
+/// 所有数字选择直接回车等于 0；标准输入提前关闭（管道里没给输入）时按取消处理。
+_BuildPlan _promptBuildPlan({required bool clean}) {
+  final cfg = _loadConfig();
+  final current = ReleaseVersion.tryParse(cfg.version);
+
+  _print('============================================', color: _ansiCyan);
+  _print('  NarrChat Release 构建', color: _ansiCyan, bold: true);
+  _print('============================================', color: _ansiCyan);
+  _print('  当前版本：${cfg.version}  (build ${cfg.build})');
+  _print('  产物目录：${_releaseDir.path}');
+  _print(clean ? '  构建前会自动清理 Flutter 缓存' : '  跳过构建前缓存清理（--no-clean）');
+
+  String? newVersion;
+  if (current == null) {
+    _print('');
+    _warn(
+      'release.yaml 的版本号「${cfg.version}」不符合规范'
+      '（a.b.c / a.b.c-beta.d / a.b.c-rc.d），本次仅自增 build 号。',
+    );
+  } else {
+    newVersion = _promptVersionChange(current);
+  }
+
+  final target = _promptArtifact(
+    version: newVersion ?? cfg.version,
+    build: cfg.build + 1,
+  );
+  return _BuildPlan(target: target, version: newVersion);
+}
+
+/// 询问版本号怎么变；返回新的版本号文本，null 表示版本号不变。
+String? _promptVersionChange(ReleaseVersion current) {
+  final maxChoice = current.isPrerelease ? 4 : 3;
+  _print('');
+  _print('--------------------------------------------');
+  _print('  版本号处理（回车 = 0）：');
+  _print('    0. 不变版本号，仅 build +1');
+  _print('    1. patch +1  → ${_bumpedSubject(current, VersionChoice.patch)}');
+  _print('    2. minor +1  → ${_bumpedSubject(current, VersionChoice.minor)}');
+  _print('    3. major +1  → ${_bumpedSubject(current, VersionChoice.major)}');
+  if (current.isPrerelease) {
+    _print('    4. 变更预发布类型（当前 ${current.stage!.name} 版本）');
+  }
+  _print('--------------------------------------------');
+  final choice = _askChoice(maxChoice: maxChoice);
+  switch (choice) {
+    case 0:
+      return _promptPrereleaseBump(current);
+    case 4:
+      return _promptStageSwitch(current);
+    default:
+      return _promptSemanticUpgrade(current, choice);
   }
 }
 
-String? _promptVersion() {
-  stdout.write('请输入新版本号（x.y.z，回车取消）: ');
-  final input = stdin.readLineSync()?.trim() ?? '';
-  if (input.isEmpty) return null;
-  if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(input)) {
-    _warn('无效版本号：$input（应为 x.y.z，如 1.2.3），已忽略。');
+/// 当前是 beta / rc 且选了 0：问是否把 beta/rc 序号 +1（默认 y）。
+String? _promptPrereleaseBump(ReleaseVersion current) {
+  final stageName = current.stage!.name;
+  final keep = current.toString();
+  final bumped = resolveNextVersion(current, choice: VersionChoice.buildOnly)!;
+  _print('');
+  _print('是否增加 $stageName 版本号？（当前 $keep）');
+  _print('  y（默认）→ $bumped；n → 保持 $keep');
+  return _askYesNo() ? bumped : null;
+}
+
+/// 当前是 beta / rc 且选了 4：转正式版（beta 还能转 rc），序号从 1 重来。
+String? _promptStageSwitch(ReleaseVersion current) {
+  final canSwitchToRc = current.stage == PrereleaseStage.beta;
+  _print('');
+  _print('变更预发布类型（当前 $current）：');
+  _print(
+    '  0. 正式版本（默认）  → '
+    '${_previewVersion(current, VersionChoice.switchStage)}',
+  );
+  if (canSwitchToRc) {
+    _print(
+      '  1. rc 版本          → '
+      '${_previewVersion(current, VersionChoice.switchStage, stage: PrereleaseStage.rc)}',
+    );
+  }
+  final choice = _askChoice(maxChoice: canSwitchToRc ? 1 : 0);
+  return resolveNextVersion(
+    current,
+    choice: VersionChoice.switchStage,
+    stage: choice == 1 ? PrereleaseStage.rc : null,
+  );
+}
+
+/// 选了 1~3：问新版本直接出正式版，还是先出 beta / rc（默认正式版）。
+String? _promptSemanticUpgrade(ReleaseVersion current, int choice) {
+  final bump = switch (choice) {
+    1 => VersionChoice.patch,
+    2 => VersionChoice.minor,
+    _ => VersionChoice.major,
+  };
+  final stable = _bumpedSubject(current, bump);
+  _print('');
+  _print('新版本类型（$stable）：');
+  _print('  0. 直接升级为正式版（默认）  → $stable');
+  _print(
+    '  1. 创建 beta 版本            → '
+    '${_previewVersion(current, bump, stage: PrereleaseStage.beta)}',
+  );
+  _print(
+    '  2. 创建 rc 版本              → '
+    '${_previewVersion(current, bump, stage: PrereleaseStage.rc)}',
+  );
+  return resolveNextVersion(
+    current,
+    choice: bump,
+    stage: switch (_askChoice(maxChoice: 2)) {
+      1 => PrereleaseStage.beta,
+      2 => PrereleaseStage.rc,
+      _ => null,
+    },
+  );
+}
+
+/// 询问构建哪些产物；回车 = 全部。
+BuildTarget _promptArtifact({required String version, required int build}) {
+  _print('');
+  _print('--------------------------------------------');
+  _print('  构建后版本：$version  (build $build)');
+  _print('  构建产物（回车 = 0）：');
+  _print('    0. 全部：Android arm64 APK + Windows x64（ZIP + 安装包）');
+  _print('    1. 仅 Android arm64 APK');
+  _print('    2. 仅 Windows x64：免安装 ZIP + setup.exe 安装包');
+  _print('--------------------------------------------');
+  return switch (_askChoice(maxChoice: 2)) {
+    1 => BuildTarget.android,
+    2 => BuildTarget.windows,
+    _ => BuildTarget.all,
+  };
+}
+
+/// patch / minor / major 升级后的主体版本（不带 beta/rc 后缀）。
+String _bumpedSubject(ReleaseVersion current, VersionChoice choice) =>
+    resolveNextVersion(current, choice: choice)!;
+
+/// 预演某个选择会得到的版本号。
+String _previewVersion(
+  ReleaseVersion current,
+  VersionChoice choice, {
+  PrereleaseStage? stage,
+}) => resolveNextVersion(current, choice: choice, stage: stage)!;
+
+/// 询问 0~[maxChoice] 的数字；回车 = 0，非法输入重问，EOF 取消构建。
+int _askChoice({required int maxChoice}) {
+  while (true) {
+    stdout.write(
+      maxChoice == 0 ? '请选择 (0，回车=0): ' : '请选择 (0/$maxChoice，回车=0): ',
+    );
+    final line = _readInputLine();
+    if (line == null) _fail('标准输入已关闭，已取消构建。');
+    final choice = parseNumericChoice(line, maxChoice: maxChoice);
+    if (choice != null) return choice;
+    _error('无效输入：${line.trim()}，请输入 0~$maxChoice。');
+  }
+}
+
+/// 询问 y / n；回车取 [defaultValue]，非法输入重问，EOF 取消构建。
+bool _askYesNo({bool defaultValue = true}) {
+  while (true) {
+    stdout.write(defaultValue ? '请选择 (Y/n，回车=y): ' : '请选择 (y/N，回车=n): ');
+    final line = _readInputLine();
+    if (line == null) _fail('标准输入已关闭，已取消构建。');
+    final value = parseYesNo(line, defaultValue: defaultValue);
+    if (value != null) return value;
+    _error('无效输入：${line.trim()}，请输入 y 或 n。');
+  }
+}
+
+/// 读一行输入；EOF / 句柄异常返回 null。
+String? _readInputLine() {
+  try {
+    return stdin.readLineSync();
+  } on StdinException {
     return null;
   }
-  return input;
 }
 
 ReleaseConfig _loadConfig() {
@@ -679,9 +969,7 @@ void _stageVcRuntime(Directory appDir) {
   }
   try {
     final copied = copyVcRuntimeTo(appDir, sourceDir: source);
-    _success(
-      '已内置 VC++ 运行库：${p.basename(source.path)}（${copied.length} 个 DLL）',
-    );
+    _success('已内置 VC++ 运行库：${p.basename(source.path)}（${copied.length} 个 DLL）');
     _dim('  来源：${source.path}');
   } catch (e) {
     _fail('内置 VC++ 运行库失败：$e');
@@ -1228,10 +1516,7 @@ String? _msvcVersionOfCrtDir(String crtDir) {
 ///
 /// [sourceDir] 可注入测试；默认自动查找 VS 的 Redist CRT 目录。
 /// 返回复制过去的文件名（已排序）。
-List<String> copyVcRuntimeTo(
-  Directory appDir, {
-  Directory? sourceDir,
-}) {
+List<String> copyVcRuntimeTo(Directory appDir, {Directory? sourceDir}) {
   final source = sourceDir ?? findVcRuntimeSourceDir();
   if (source == null) {
     throw StateError(
@@ -1248,9 +1533,7 @@ List<String> copyVcRuntimeTo(
     throw StateError('VC++ Redist 目录里没有 DLL：${source.path}');
   }
 
-  final names = dlls
-      .map((file) => p.basename(file.path).toLowerCase())
-      .toSet();
+  final names = dlls.map((file) => p.basename(file.path).toLowerCase()).toSet();
   final missing = requiredVcRuntimeDlls
       .where((name) => !names.contains(name))
       .toList();
@@ -1491,6 +1774,8 @@ void _printSummary() {
     _success('  ${p.basename(path)}  (${_formatSize(size)})');
     _dim('    $path');
   }
+  _print('');
+  _success('产物目录：${_releaseDir.path}');
 }
 
 String _formatSize(int bytes) {

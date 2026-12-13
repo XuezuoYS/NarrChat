@@ -42,6 +42,17 @@ build: 7
       expect(cfg.version, '1.2.3');
       expect(cfg.build, 4);
     });
+
+    test('解析 beta / rc 版本号', () {
+      expect(
+        parseReleaseYaml('version: 3.4.0-beta.2\nbuild: 9\n').version,
+        '3.4.0-beta.2',
+      );
+      expect(
+        parseReleaseYaml('version: 3.4.0-rc.1\nbuild: 9\n').version,
+        '3.4.0-rc.1',
+      );
+    });
   });
 
   group('setVersionInYaml', () {
@@ -55,6 +66,17 @@ build: 7
     test('未找到 version 行时原样返回', () {
       const raw = 'build: 7\n';
       expect(setVersionInYaml(raw, '2.0.0'), raw);
+    });
+
+    test('写入 beta / rc 版本号', () {
+      const raw = 'version: 3.3.0\nbuild: 7\n';
+      final beta = setVersionInYaml(raw, '3.4.0-beta.1');
+      expect(beta, contains('version: 3.4.0-beta.1'));
+      expect(beta, contains('build: 7'));
+      expect(
+        setVersionInYaml(raw, '3.4.0-rc.1'),
+        contains('version: 3.4.0-rc.1'),
+      );
     });
   });
 
@@ -113,6 +135,184 @@ build: 7
     test('无 version 行时原样返回', () {
       const raw = 'name: narrchat\n';
       expect(syncPubspecVersion(raw, '1.1.3', 8), raw);
+    });
+  });
+
+  group('ReleaseVersion（版本号解析）', () {
+    test('解析正式版', () {
+      final v = ReleaseVersion.tryParse('3.3.0')!;
+      expect(v.major, 3);
+      expect(v.minor, 3);
+      expect(v.patch, 0);
+      expect(v.isPrerelease, isFalse);
+      expect(v.toString(), '3.3.0');
+    });
+
+    test('解析 beta / rc 版本并保留序号', () {
+      final beta = ReleaseVersion.tryParse('3.4.0-beta.2')!;
+      expect(beta.stage, PrereleaseStage.beta);
+      expect(beta.stageNumber, 2);
+      expect(beta.isPrerelease, isTrue);
+      expect(beta.toString(), '3.4.0-beta.2');
+
+      final rc = ReleaseVersion.tryParse('3.4.0-rc.10')!;
+      expect(rc.stage, PrereleaseStage.rc);
+      expect(rc.stageNumber, 10);
+      expect(rc.toString(), '3.4.0-rc.10');
+    });
+
+    test('不规范写法返回 null', () {
+      for (final raw in [
+        '3.3',
+        '3.3.0.1',
+        'v3.3.0',
+        '3.3.0-beta',
+        '3.3.0-alpha.1',
+        '3.3.0+120',
+        '',
+      ]) {
+        expect(ReleaseVersion.tryParse(raw), isNull, reason: raw);
+      }
+    });
+  });
+
+  group('resolveNextVersion（交互式版本递增）', () {
+    ReleaseVersion parse(String raw) => ReleaseVersion.tryParse(raw)!;
+
+    test('0：正式版只升 build，版本号不变', () {
+      expect(
+        resolveNextVersion(parse('3.3.0'), choice: VersionChoice.buildOnly),
+        isNull,
+      );
+    });
+
+    test('0：beta / rc 默认把序号 +1', () {
+      expect(
+        resolveNextVersion(
+          parse('3.3.0-beta.2'),
+          choice: VersionChoice.buildOnly,
+        ),
+        '3.3.0-beta.3',
+      );
+      expect(
+        resolveNextVersion(
+          parse('3.3.0-rc.9'),
+          choice: VersionChoice.buildOnly,
+        ),
+        '3.3.0-rc.10',
+      );
+    });
+
+    test('0：选择不增加 beta / rc 序号时版本号不变', () {
+      expect(
+        resolveNextVersion(
+          parse('3.3.0-beta.2'),
+          choice: VersionChoice.buildOnly,
+          bumpPrerelease: false,
+        ),
+        isNull,
+      );
+    });
+
+    test('1~3：升语义号并清掉预发布后缀', () {
+      expect(
+        resolveNextVersion(parse('3.3.7-beta.2'), choice: VersionChoice.patch),
+        '3.3.8',
+      );
+      expect(
+        resolveNextVersion(parse('3.3.7-rc.1'), choice: VersionChoice.minor),
+        '3.4.0',
+      );
+      expect(
+        resolveNextVersion(parse('3.3.7'), choice: VersionChoice.major),
+        '4.0.0',
+      );
+    });
+
+    test('1~3：可改为创建 beta / rc 版本（序号从 1 开始）', () {
+      expect(
+        resolveNextVersion(
+          parse('3.3.0'),
+          choice: VersionChoice.patch,
+          stage: PrereleaseStage.beta,
+        ),
+        '3.3.1-beta.1',
+      );
+      expect(
+        resolveNextVersion(
+          parse('3.3.0'),
+          choice: VersionChoice.minor,
+          stage: PrereleaseStage.rc,
+        ),
+        '3.4.0-rc.1',
+      );
+      expect(
+        resolveNextVersion(
+          parse('3.3.0'),
+          choice: VersionChoice.major,
+          stage: PrereleaseStage.beta,
+        ),
+        '4.0.0-beta.1',
+      );
+    });
+
+    test('4：beta 转正式版 / rc，序号重置为 1', () {
+      expect(
+        resolveNextVersion(
+          parse('3.3.0-beta.4'),
+          choice: VersionChoice.switchStage,
+        ),
+        '3.3.0',
+      );
+      expect(
+        resolveNextVersion(
+          parse('3.3.0-beta.4'),
+          choice: VersionChoice.switchStage,
+          stage: PrereleaseStage.rc,
+        ),
+        '3.3.0-rc.1',
+      );
+    });
+
+    test('4：rc 只能转正式版', () {
+      expect(
+        resolveNextVersion(
+          parse('3.3.0-rc.2'),
+          choice: VersionChoice.switchStage,
+        ),
+        '3.3.0',
+      );
+    });
+  });
+
+  group('向导输入解析', () {
+    test('空输入取默认 0', () {
+      expect(parseNumericChoice('', maxChoice: 3), 0);
+      expect(parseNumericChoice('   ', maxChoice: 4), 0);
+    });
+
+    test('合法数字原样返回（容忍空格）', () {
+      expect(parseNumericChoice('3', maxChoice: 4), 3);
+      expect(parseNumericChoice(' 2 ', maxChoice: 4), 2);
+    });
+
+    test('越界或非数字返回 null', () {
+      expect(parseNumericChoice('5', maxChoice: 4), isNull);
+      expect(parseNumericChoice('x', maxChoice: 4), isNull);
+      expect(parseNumericChoice('-1', maxChoice: 4), isNull);
+    });
+
+    test('y / n 解析：回车默认 y', () {
+      expect(parseYesNo(''), isTrue);
+      expect(parseYesNo('y'), isTrue);
+      expect(parseYesNo('YES'), isTrue);
+      expect(parseYesNo('n'), isFalse);
+      expect(parseYesNo('No'), isFalse);
+      expect(parseYesNo('x'), isNull);
+    });
+
+    test('可切换默认值为 n', () {
+      expect(parseYesNo('', defaultValue: false), isFalse);
     });
   });
 
@@ -338,9 +538,7 @@ build: 7
 
   group('Rust 安装壳运行库', () {
     test('启用静态 CRT，setup.exe 不依赖 VC++ 运行库', () {
-      final config = File(
-        p.join('installer_windows', '.cargo', 'config.toml'),
-      );
+      final config = File(p.join('installer_windows', '.cargo', 'config.toml'));
       expect(config.existsSync(), isTrue);
       final text = config.readAsStringSync();
       expect(text, contains('x86_64-pc-windows-msvc'));
