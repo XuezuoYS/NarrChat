@@ -5,7 +5,8 @@ import 'dart:math' as math;
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart'
+    show RenderParagraph, ScrollCacheExtent, ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -38,6 +39,7 @@ import '../providers/sidebar_provider.dart';
 import '../providers/ui_settings_provider.dart';
 import '../providers/world_book_provider.dart';
 import '../services/agent/agent_sub_model.dart';
+import '../services/ai_response_parser.dart';
 import '../services/app_repositories.dart';
 import '../services/branch_rules.dart';
 import '../services/clipboard_paste_service.dart';
@@ -118,6 +120,12 @@ const int _kAnchorRefineMax = 8;
 /// 代次切换补偿的残余误差（px）：小于它就不动，避免无意义的位移。
 const double _kAnchorShiftEpsilon = 0.5;
 
+/// 交接期间临时放宽的构建缓存上限（px）。
+///
+/// 只为让「刚换成正式气泡的那一行」排出布局，上限按「一屏 + 一段超长正文」留量；
+/// 再长就直接放弃精修（宁可不动，也不要为了量一次把整窗内容全建出来）。
+const double _kHandoffBuildCacheMax = 12000;
+
 /// 右侧栏开合动画时长。
 const Duration _kSidebarAnimDuration = Duration(milliseconds: 300);
 
@@ -190,6 +198,43 @@ class _NarrativeHandoffAnchor {
 
   /// 流式正文容器的全局 y（只量正文，不含思考 / 工具 / 维护 / footer）。
   final double beforeTop;
+}
+
+/// 生成收尾时读者正在读流式气泡的哪一段。
+///
+/// 流式气泡落库后会换成另一个气泡：思考框整块消失、正文重排、正文之后的区块
+/// （推荐行动 / 当前时间 / 世界状态 / 角色状态 / 记忆总结）被解析走不再显示。
+/// 三种读法各给一个**确定**的落点，而不是让「内容缩水 + 列表边界夹取」把人甩走：
+/// - [thinking]：落到本轮开头，读者从正文起点重读；
+/// - [body]：把读者正在读的那段正文留在原处（见 [_NarrativeHandoffAnchor]）；
+/// - [status]：落到最底部，直接看最新落库的内容。
+enum _StreamingReadingRegion {
+  thinking,
+  body,
+  status,
+}
+
+/// 一次「生成结束落点」意图（读者当时读的那一段 + 定位所属轮次的身份）。
+class _FinishLanding {
+  const _FinishLanding({
+    required this.region,
+    required this.roundIndex,
+    required this.bookUuid,
+    required this.branchUuid,
+    required this.previousLastUuid,
+  });
+
+  final _StreamingReadingRegion region;
+
+  /// 生成落点轮号。
+  final int roundIndex;
+
+  /// 捕获时的书 / 分支身份：不一致即说明读者已经离开这次生成。
+  final String bookUuid;
+  final String branchUuid;
+
+  /// 捕获时活动链最后一轮的 uuid（用于识别最终是否真的新增了轮次）。
+  final String? previousLastUuid;
 }
 
 /// 一次代次切换（或删代）的滚动锚点快照。
@@ -349,6 +394,9 @@ class _ChatScreenState extends State<ChatScreen>
   /// 已捕获、等待落库气泡出现的交接锚点。
   _NarrativeHandoffAnchor? _pendingNarrativeAnchor;
 
+  /// 已捕获、等待落库气泡出现的「生成结束落点」（读者读的是思考框 / 正文之后）。
+  _FinishLanding? _pendingFinishLanding;
+
   /// 当前挂着 [_narrativeAnchorKey] 的落库轮次 uuid（null = 不在正式气泡上）。
   String? _narrativeAnchorTargetUuid;
 
@@ -379,8 +427,13 @@ class _ChatScreenState extends State<ChatScreen>
   double _narrativeJumpBestDelta = double.infinity;
   int _narrativeJumpNoProgressFrames = 0;
 
-  /// 本轮是否已经请求过「先跳到目标轮，让正文行进入构建范围」的兜底。
-  bool _narrativeJumpFallbackRequested = false;
+  /// 交接期间临时放宽的**构建缓存**（px；0 = 用列表默认值）。
+  ///
+  /// 落库那一帧整行会缩水（思考框 / 正文之后的区块被拿掉），懒加载列表的均值估算
+  /// 随之失真：刚换成正式气泡的那一行可能被判定在构建范围之外 → 正文锚点量不到
+  /// （交接没法精修），读者那一屏还可能露白。交接期间把缓存放宽到能覆盖整行，
+  /// 量到 / 放弃后立刻收回，正常滚动不吃这份额外构建开销。
+  double _handoffBuildCache = 0;
 
   /// 取消凭据：每次取消自增，让已经排队的帧末回调自行失效。
   int _narrativeHandoffToken = 0;
@@ -915,12 +968,11 @@ class _ChatScreenState extends State<ChatScreen>
   // 生成正文交接锚点：流式插槽 → 落库气泡
   // ---------------------------------------------------------------------------
 
-  /// 流式正文即将换成「等待落库」的转圈气泡前，记下正文当前位置。
+  /// 流式气泡即将换成「等待落库」的转圈气泡前，记下生成结束后的落点。
   ///
   /// 时机必须是 `showTimeline` 的下降沿：此刻正文还在树上、尚未卸载；
   /// `isSending` 要到落库完成后的 `finally` 才变 false，等它再量就已经晚了。
-  void _captureNarrativeHandoff({
-    required int roundIndex,
+  void _captureFinishLanding({
     required String bookUuid,
     required String branchUuid,
     required String? previousLastUuid,
@@ -928,19 +980,97 @@ class _ChatScreenState extends State<ChatScreen>
     // 用真实位置判「读者在不在浏览正文」，不要只看 `_userScrolledAway`：
     // 滚动通知错序 / 惯性结束都可能把这个标志清掉，但视口仍明显离底。
     if (bookUuid.isEmpty || _isNearBottom()) return;
-    final bounds = _globalBoundsOf(_narrativeAnchorKey);
-    // 正文不在视口里（读者正在看别处，例如上方展开的思考框）：不做交接。
-    // 否则收尾那一帧会为了「把正文放回原处」把视图拽走——而思考框本身在
-    // 落库后就不存在了，抢回来的只是屏幕外的一段正文。
-    if (bounds == null || !_inChatViewport(bounds)) return;
-    final beforeTop = bounds.top;
-    _pendingNarrativeAnchor = _NarrativeHandoffAnchor(
-      roundIndex: roundIndex,
+    if (_chatRows.isEmpty) return;
+    // 「正在生成的那一轮」以**渲染行**为准：收尾这一帧链已经重载，provider 里的
+    // `pendingRoundIndex` 可能已清空、`nextRoundIndex` 也涨到了「链尾 +1」，与树上
+    // 那几行的轮号差一；本方法其余坐标都来自同一帧的布局，用渲染行的轮号才对得上。
+    final pendingRoundIndex = _chatRows.last.roundIndex;
+    final region = _streamingReadingRegion(pendingRoundIndex);
+    // 读者看的位置不在「正在生成的那一轮」里：他在读更早的轮次，别动他的视图
+    // （那一侧的位置由列表自身的位移关系保住，不需要额外跳转）。
+    if (region == null) return;
+    if (region == _StreamingReadingRegion.body) {
+      final beforeTop = _globalTopOf(_narrativeAnchorKey);
+      if (beforeTop == null) return;
+      // 落库那一帧整行缩水，正文可能被估算挤到构建范围之外：先放宽缓存，
+      // 保证正式气泡这一行一定被排出来，交接才量得到正文（见 [_handoffBuildCache]）。
+      _handoffBuildCache = math.max(_viewportDimension * 3, 2000);
+      _pendingNarrativeAnchor = _NarrativeHandoffAnchor(
+        roundIndex: pendingRoundIndex,
+        bookUuid: bookUuid,
+        branchUuid: branchUuid,
+        beforeTop: beforeTop,
+        previousLastUuid: previousLastUuid,
+      );
+      return;
+    }
+    _pendingFinishLanding = _FinishLanding(
+      region: region,
+      roundIndex: pendingRoundIndex,
       bookUuid: bookUuid,
       branchUuid: branchUuid,
-      beforeTop: beforeTop,
       previousLastUuid: previousLastUuid,
     );
+  }
+
+  /// 视口**中间那一行**落在流式气泡的哪一段；不在待定轮里返回 null。
+  ///
+  /// 思考框在上、正文居中、正文之后的区块（推荐行动 / 状态各栏）在最下面，
+  /// 三段按位置天然分开，量一次边界就能判：
+  /// - 落在正文顶边之上 → 思考框（正文可能还没开始流出来）；
+  /// - 落在正文里、且在「正文之后的第一个区块」之上 → 正文；
+  /// - 其余（落在正文之后那些区块 / 正文下方）→ 正文之后。
+  ///
+  /// 取视口中间而不是视口顶：视口顶常常压在上一轮的尾巴或气泡页眉上，
+  /// 读者真正在读的是整屏中间那一片。
+  _StreamingReadingRegion? _streamingReadingRegion(int pendingRoundIndex) {
+    final listTop = _globalTopOf(_chatListKey);
+    final viewport = _viewportDimension;
+    if (listTop == null || viewport <= 0) return null;
+    final readingY = listTop + viewport / 2;
+    if (_chatRowRegistry.roundIndexAt(readingY) != pendingRoundIndex) return null;
+    final narrative = _globalBoundsOf(_narrativeAnchorKey);
+    if (narrative == null || readingY < narrative.top) {
+      return _StreamingReadingRegion.thinking;
+    }
+    final postBodyTop = _streamingPostBodyTop();
+    if (postBodyTop != null && readingY >= postBodyTop) {
+      return _StreamingReadingRegion.status;
+    }
+    if (readingY < narrative.bottom) return _StreamingReadingRegion.body;
+    return _StreamingReadingRegion.status;
+  }
+
+  /// 流式正文里「正文之后的区块」的顶边（屏幕 y）；没有这类区块时返回 null。
+  ///
+  /// 流式期间整份原始输出都渲染在同一段 [StreamingMarkdown] 里，按空行拆成多个
+  /// markdown 块；这里在**渲染树**里自上而下找第一个「正文之后的区块标题」段落
+  /// （见 [AiResponseParser.isPostBodySectionHeading]），拿它的顶边当分界线 ——
+  /// 不靠字符比例估算（行高与块类型相关，比例会偏）。
+  ///
+  /// 走渲染树而不是 Element 树：本方法在 build 期调用，`visitChildElements` 在
+  /// build 期是禁止的；渲染对象的位置来自上一帧布局，与本文件其它量法
+  ///（[_globalTopOf]）同一个来源。
+  double? _streamingPostBodyTop() {
+    final root = _narrativeAnchorKey.currentContext?.findRenderObject();
+    if (root == null) return null;
+    double? top;
+    void visit(RenderObject node) {
+      if (top != null) return;
+      if (node is RenderParagraph &&
+          AiResponseParser.isPostBodySectionHeading(
+            node.text.toPlainText(),
+          )) {
+        if (node.attached && node.hasSize) {
+          top = node.localToGlobal(Offset.zero).dy;
+        }
+        return;
+      }
+      node.visitChildren(visit);
+    }
+
+    visit(root);
+    return top;
   }
 
   /// 放弃尚未落地的交接，并让已排队的帧末精修失效。
@@ -950,14 +1080,74 @@ class _ChatScreenState extends State<ChatScreen>
   void _cancelNarrativeHandoff({bool clearTarget = false}) {
     _narrativeHandoffToken++;
     _pendingNarrativeAnchor = null;
+    _pendingFinishLanding = null;
+    // 这里在 build 期调用：直接改字段，本帧的列表就用回默认缓存。
+    _handoffBuildCache = 0;
     _narrativeJumpAnchor = null;
     _narrativeJumpStalledFrames = 0;
     _narrativeJumpStableFrames = 0;
     _narrativeJumpMissingFrames = 0;
     _narrativeJumpBestDelta = double.infinity;
     _narrativeJumpNoProgressFrames = 0;
-    _narrativeJumpFallbackRequested = false;
     if (clearTarget) _narrativeAnchorTargetUuid = null;
+  }
+
+  /// 落库气泡出现后：按读者收尾时读的那一段给出落点。
+  ///
+  /// 必须在建列表之前调用：正文交接要给本帧 itemBuilder 挂 Key；「落到本轮开头 /
+  /// 最底部」这两条要等持久行建出来，所以排到帧末——`jumpToRound` / `jumpToBottom`
+  /// 都会重建窗口并 `setState`，不能在 build 里直接跑。
+  void _applyFinishLanding(List<Round> chatRounds) {
+    final landing = _pendingFinishLanding;
+    if (landing != null) {
+      final round = _generatedRound(
+        chatRounds,
+        roundIndex: landing.roundIndex,
+        previousLastUuid: landing.previousLastUuid,
+      );
+      if (round != null) {
+        _pendingFinishLanding = null;
+        // 换书 / 换分支说明读者已经离开这次生成：不跨链路跳转。
+        final sameChain = landing.bookUuid == _indexBookUuid &&
+            landing.branchUuid == _indexBranchUuid;
+        if (sameChain) {
+          final roundIndex = round.roundIndex;
+          switch (landing.region) {
+            case _StreamingReadingRegion.thinking:
+              // 思考框落库后不存在了：回到本轮开头，读者从正文起点接着看。
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                unawaited(_chatLocator.jumpToRound(roundIndex));
+              });
+            case _StreamingReadingRegion.status:
+              // 读者读的是正文之后那些区块：落库后它们要么被解析走、要么挪到
+              // 气泡底部，所以直接落到底部看最新结果。
+              _scrollToBottom(animated: false);
+            case _StreamingReadingRegion.body:
+              break; // 正文位置由 [_applyNarrativeHandoff] 负责。
+          }
+        }
+      }
+    }
+    _applyNarrativeHandoff(chatRounds);
+  }
+
+  /// 「这次生成落地的是哪一轮」。
+  ///
+  /// 正常按落点轮号精确命中；收尾期间若轮号表已重排（例如投影尾号与实际落库轮号
+  /// 相差一），退回「新出现的活动链末轮」——待定气泡本来就画在链尾，落库后同一行
+  /// 就是最终正文。捕获时记录了旧末轮 uuid，因此写库失败、链根本没变化时不会误认。
+  Round? _generatedRound(
+    List<Round> chatRounds, {
+    required int roundIndex,
+    required String? previousLastUuid,
+  }) {
+    final exact = chatRounds
+        .where((r) => r.roundIndex == roundIndex)
+        .firstOrNull;
+    if (exact != null && exact.uuid != previousLastUuid) return exact;
+    final last = chatRounds.isEmpty ? null : chatRounds.last;
+    return last != null && last.uuid != previousLastUuid ? last : null;
   }
 
   /// 落库气泡出现后，把同一轮正文接上交接 Key 并开始校准。
@@ -967,26 +1157,18 @@ class _ChatScreenState extends State<ChatScreen>
   void _applyNarrativeHandoff(List<Round> chatRounds) {
     final anchor = _pendingNarrativeAnchor;
     if (anchor == null) return;
-    // 正常路径按落点轮号精确命中；收尾期间若轮号表已重排（例如投影尾号与
-    // 实际落库轮号相差一），退回「新出现的活动链末轮」——待定气泡本来就画在
-    // 链尾，落库后同一行就是最终正文。捕获时记录了旧末轮 uuid，因此数据库写
-    // 失败、链根本没变化时不会误锚到旧轮。
-    final exact = chatRounds
-        .where((r) => r.roundIndex == anchor.roundIndex)
-        .firstOrNull;
-    final last = chatRounds.isEmpty ? null : chatRounds.last;
-    final fallback = last != null && last.uuid != anchor.previousLastUuid
-        ? last
-        : null;
-    final round = exact != null && exact.uuid != anchor.previousLastUuid
-        ? exact
-        : fallback;
+    final round = _generatedRound(
+      chatRounds,
+      roundIndex: anchor.roundIndex,
+      previousLastUuid: anchor.previousLastUuid,
+    );
     if (round == null) return; // 还在落库途中，等下一次 build。
     _pendingNarrativeAnchor = null;
     if (round.isError ||
         round.aiNarrative.isEmpty ||
         anchor.bookUuid != _indexBookUuid ||
         anchor.branchUuid != _indexBranchUuid) {
+      _handoffBuildCache = 0; // build 期：本帧的列表就用回默认缓存。
       return;
     }
     // 过渡期读一次**当前**流式正文位置：用户可能在生成收尾的异步落库期间
@@ -1014,7 +1196,6 @@ class _ChatScreenState extends State<ChatScreen>
     _narrativeJumpMissingFrames = 0;
     _narrativeJumpBestDelta = double.infinity;
     _narrativeJumpNoProgressFrames = 0;
-    _narrativeJumpFallbackRequested = false;
     _scheduleNarrativeHandoffStep();
   }
 
@@ -1025,8 +1206,11 @@ class _ChatScreenState extends State<ChatScreen>
   void _scheduleNarrativeHandoffStep() {
     if (_narrativeJumpAnchor == null || _narrativeJumpStepScheduled) return;
     _narrativeJumpStepScheduled = true;
+    // 凭据：这期间交接被取消（换书 / 新一轮 / 读者滚走）就不必再补。
+    final token = _narrativeHandoffToken;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _narrativeJumpStepScheduled = false;
+      if (token != _narrativeHandoffToken) return;
       _stepNarrativeHandoff();
     });
     WidgetsBinding.instance.scheduleFrame();
@@ -1049,16 +1233,18 @@ class _ChatScreenState extends State<ChatScreen>
     final afterTop = _globalTopOf(_narrativeAnchorKey);
     if (afterTop == null) {
       _narrativeJumpMissingFrames++;
-      // 目标正文行还没构建（通常是被滚动/窗口甩出 cache）：先跳到目标轮，
-      // 让正文进入构建范围，再继续按正文顶边精修。
-      if (_narrativeJumpMissingFrames >= 3 &&
-          !_narrativeJumpFallbackRequested) {
-        _narrativeJumpFallbackRequested = true;
-        unawaited(_revealNarrativeHandoffTarget(anchor));
-      }
+      // 正文行还没排出来（收尾那一帧整行缩水，均值估算把正式气泡挤到构建范围外）：
+      // 逐帧放宽构建缓存把它排出来。这比「先跳到目标轮」温和得多——后者会把读者
+      // 从正在读的那一段甩到本轮开头（正是「读正文却被甩回正文顶部」的成因），
+      // 还会和随后的顶边精修互相拉扯。
+      if (_narrativeJumpMissingFrames >= 2) _widenHandoffBuildCache();
       // 没有滚动通知时也可能因布局收敛补上行；保留一段有限重试。
       if (_narrativeJumpMissingFrames <= _kAnchorRefineMax * 3) {
         _scheduleNarrativeHandoffStep();
+      } else {
+        // 放宽到上限还量不到（超长正文）：放弃精修，也别一直占着放宽的缓存。
+        _narrativeJumpAnchor = null;
+        _releaseHandoffBuildCache();
       }
       return;
     }
@@ -1068,6 +1254,7 @@ class _ChatScreenState extends State<ChatScreen>
       _narrativeJumpStableFrames++;
       if (_narrativeJumpStableFrames >= 2) {
         _narrativeJumpAnchor = null;
+        _releaseHandoffBuildCache();
         return;
       }
       _scheduleNarrativeHandoffStep();
@@ -1081,6 +1268,7 @@ class _ChatScreenState extends State<ChatScreen>
       _narrativeJumpNoProgressFrames++;
       if (_narrativeJumpNoProgressFrames >= 2) {
         _narrativeJumpAnchor = null;
+        _releaseHandoffBuildCache();
         return;
       }
     } else {
@@ -1104,22 +1292,30 @@ class _ChatScreenState extends State<ChatScreen>
       _scheduleNarrativeHandoffStep();
     } else {
       _narrativeJumpAnchor = null;
+      _releaseHandoffBuildCache();
     }
   }
 
-  /// 兜底：目标正文行不在构建范围时，先跳到目标轮让正文行上树。
-  Future<void> _revealNarrativeHandoffTarget(
-    _NarrativeHandoffAnchor anchor,
-  ) async {
-    final token = _narrativeHandoffToken;
-    await _chatLocator.jumpToRound(anchor.roundIndex);
-    if (!mounted ||
-        token != _narrativeHandoffToken ||
-        _narrativeJumpAnchor == null) {
+  /// 交接期间逐帧放宽构建缓存（上限 [_kHandoffBuildCacheMax]）。
+  ///
+  /// 只在「量不到正文」时加宽，量到并落定后由 [_releaseHandoffBuildCache] 收回，
+  /// 所以正常滚动不吃这份构建开销。
+  void _widenHandoffBuildCache() {
+    final next = _handoffBuildCache <= 0
+        ? math.max(_viewportDimension * 3, 2000.0)
+        : math.min(_handoffBuildCache * 2, _kHandoffBuildCacheMax);
+    if (next <= _handoffBuildCache) return;
+    setState(() => _handoffBuildCache = next);
+  }
+
+  /// 交接结束 / 放弃：收起临时放宽的构建缓存（需要一次重建才生效）。
+  void _releaseHandoffBuildCache() {
+    if (_handoffBuildCache <= 0) return;
+    if (!mounted) {
+      _handoffBuildCache = 0;
       return;
     }
-    _narrativeJumpMissingFrames = 0;
-    _scheduleNarrativeHandoffStep();
+    setState(() => _handoffBuildCache = 0);
   }
 
   // ---------------------------------------------------------------------------
@@ -3388,8 +3584,7 @@ class _ChatScreenState extends State<ChatScreen>
         _generationStartLastUuid = rounds.isEmpty ? null : rounds.last.uuid;
         _cancelNarrativeHandoff(clearTarget: true);
       } else if (!chainChanged) {
-        _captureNarrativeHandoff(
-          roundIndex: shell.pendingRoundIndex ?? shell.nextRoundIndex,
+        _captureFinishLanding(
           bookUuid: bookUuid,
           branchUuid: branchUuid,
           previousLastUuid: _generationStartLastUuid,
@@ -3483,8 +3678,9 @@ class _ChatScreenState extends State<ChatScreen>
     // 占位条目都在同一张表里：渲染位置就是几何位置，不存在"下标换算"。
     _syncChatRows();
     // 落库气泡出现后接上正文交接 Key；必须在建列表之前，本帧 itemBuilder
-    // 才知道该给哪一轮的正文挂锚点。
-    if (!showPending) _applyNarrativeHandoff(chatRounds);
+    // 才知道该给哪一轮的正文挂锚点。落点（思考框 / 正文之后）也在这一处按
+    // 读者当时读的那一段交付。
+    if (!showPending) _applyFinishLanding(chatRounds);
     // 代次切换的锚点补偿：几何 / 窗口基准都已就绪，登记给本帧布局落地
     // （见 [_applyVersionAnchor]；必须在建列表之前，布局才拿得到请求）。
     _applyVersionAnchor();
@@ -3508,6 +3704,10 @@ class _ChatScreenState extends State<ChatScreen>
           key: _chatListKey,
           controller: _scrollController,
           reverse: true,
+          // 交接期间临时放宽的构建缓存（见 [_handoffBuildCache]）。
+          scrollCacheExtent: _handoffBuildCache > 0
+              ? ScrollCacheExtent.pixels(_handoffBuildCache)
+              : null,
         // 纵向留白全部是**几何条目 / 条目内边距**，不用 padding：
         // - 顶部 24dp 是 `trailingSpacer` 条目（否则跳到第 1 轮永远差这一截）；
         // - 底部避让输入面板那段挂在最后一行上（见 itemBuilder 与 [_onItemMeasured]）。

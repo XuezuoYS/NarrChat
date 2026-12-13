@@ -542,6 +542,22 @@ class AiResponseParser {
     return null;
   }
 
+  /// 这段文字是否就是一个「正文之后的区块标题」（推荐行动 / 当前时间 / 世界状态 /
+  /// 角色状态 / 记忆总结，含 `##世界状态`、`#`/`###` 等容错形态）。
+  ///
+  /// 流式期间整份原始输出（剧情演绎 + 推荐行动 + 状态各栏）都渲染在同一段正文里，
+  /// 落库后只留剧情演绎。生成结束的落点据此区分「读者在读正文」与「读者在读正文之后」：
+  /// 后者对应的内容落库后要么被解析走、要么挪到气泡底部，跟着原位置没有意义。
+  ///
+  /// Markdown 渲染后标题只剩区块名本身（`##` 记号被吃掉），所以两种形态都认。
+  static bool isPostBodySectionHeading(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return false;
+    final heading = _tryParseHeading(trimmed) ?? trimmed;
+    final field = _matchSection(heading);
+    return field != null && field != 'aiNarrative' && field != _bodyField;
+  }
+
   /// 将标题文本与已知区块名匹配（忽略所有空白，提高容错性）。
   ///
   /// 先剥掉状态标签标记：`<characterState>` 与「角色状态」标题的组合
