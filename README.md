@@ -193,16 +193,26 @@ docs/
 使用一键构建脚本（自动完成版本号自增、构建与打包，产物输出到项目根目录的 `release/`）：
 
 ```bash
-dart run tool/build_release.dart                 # 交互菜单
+dart run tool/build_release.dart                 # 交互向导（版本号处理 → 构建产物）
 dart run tool/build_release.dart --all           # Android + Windows
 dart run tool/build_release.dart --android       # 仅 Android arm64 APK
 dart run tool/build_release.dart --windows       # Windows（Rust 壳 setup.exe + ZIP 便携包）
 dart run tool/build_release.dart --zip-only      # Windows 仅 ZIP 便携包
-dart run tool/build_release.dart --no-bump       # 跳过 build 号自增
+dart run tool/build_release.dart --no-bump       # 跳过 build 号自增（仅非交互）
 dart run tool/build_release.dart --no-clean      # 跳过构建前的缓存清理（快速增量构建）
-dart run tool/build_release.dart --version 1.2.0 # 构建前设置版本号（x.y.z）
+dart run tool/build_release.dart --version 1.2.0 # 构建前设置版本号（仅非交互）
 ```
 
+- **交互向导**（所有数字选择直接回车 = 0）：
+  - 版本号处理：`0` 不变版本号、仅 build +1（默认；当前是 beta/rc 时还会问是否把
+    序号 +1，默认 y）；`1` patch +1、`2` minor +1、`3` major +1；当前是 beta/rc 时
+    还有 `4` 变更预发布类型（beta → 正式版 / rc，rc → 正式版）。
+  - 语义号升级（`1`~`3`）后还能选：`0` 直接出正式版（默认）、`1` 新建 `-beta.1`、
+    `2` 新建 `-rc.1`。
+  - 构建产物：`0` 全部（默认）、`1` 仅 Android arm64、`2` 仅 Windows x64
+    （免安装 ZIP + setup.exe 安装包一起出）。
+- 构建成功后打印产物目录并直接退出；想停住看结果时把脚本里的
+  `_keepConsoleOpen` 改成 `true`。
 - **版本号唯一来源**：[`release.yaml`](release.yaml)；构建时自动将 `build` +1
   并同步 `pubspec.yaml` 的 `version` 为 `{version}+{build}`（Android versionCode）。
 - **产物命名**：`NarrChat_{version}-{build}_{device}_{arch}[.apk | .zip | -setup.exe]`。
@@ -233,6 +243,8 @@ dart run tool/build_release.dart --version 1.2.0 # 构建前设置版本号（x.
 - 3.0.0
 - 3.1.0-beta.1
 - 3.1.0
+
+构建脚本的交互向导会按这套规范生成 beta / rc 版本号（转 rc 时序号从 1 重来）。
 
 ## License
 
