@@ -415,6 +415,71 @@ void main() {
     );
   });
 
+  testWidgets('展开思考框离底阅读时结束生成：不跳到本轮头部、不来回跳', (tester) async {
+    final ai = FakeStreamingAiService();
+    final provider = await pumpChatScreen(
+      tester,
+      ai: ai,
+      seedRounds: 4,
+      seedBodyRepeats: 40,
+    );
+
+    final sendFuture = provider.sendRound(userInput: '继续剧情', book: book);
+    await tester.pump();
+    // 思考链够长：展开后思考框高于整屏，读者可以边流式边往上翻着读。
+    for (var i = 0; i < 60; i++) {
+      ai.emitReasoning('第 $i 行思考内容，用来把思考框撑得足够高。\n');
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.text('思考中'), findsOneWidget, reason: '前提：思考框已上屏');
+    await tester.tap(find.text('思考中'));
+    await tester.pump();
+
+    // 读者上翻读思考框：正文此时在视口下方（屏幕之外）。
+    chatScrollable(tester).position.jumpTo(1200);
+    await tester.pump();
+    ai.emit('## 剧情演绎\n正文第一段。\n');
+    await tester.pump(const Duration(milliseconds: 16));
+    final beforeFinish = chatOffset(tester);
+    expect(beforeFinish, greaterThan(600), reason: '前提：读者已离底阅读');
+
+    // 收尾期间逐帧记录偏移。旧实现会在这里为了「把正文放回原处」和列表边界
+    // 对拉：先跳到本轮头部附近，再被弹回去，于是上下横跳。
+    ai.complete();
+    final offsets = <double>[];
+    for (var i = 0; i < 40; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 16));
+      offsets.add(chatOffset(tester));
+      if (!provider.isSending && i > 20) break;
+    }
+    expect(await sendFuture, isTrue);
+    await tester.pumpAndSettle();
+
+    // 1) 不得来回横跳：滚动方向不得反复翻转（同一方向连续滑几帧是允许的）。
+    var reversals = 0;
+    for (var i = 2; i < offsets.length; i++) {
+      final previous = offsets[i - 1] - offsets[i - 2];
+      final next = offsets[i] - offsets[i - 1];
+      if (previous.abs() > 1 && next.abs() > 1 && previous.sign != next.sign) {
+        reversals++;
+      }
+    }
+    expect(reversals, 0, reason: '收尾期间滚动方向反复翻转：$offsets');
+
+    // 2) 不得被甩到本轮头部：落点仍在读者原来读的那一段附近。
+    final settled = chatOffset(tester);
+    expect(
+      (settled - beforeFinish).abs(),
+      lessThan(400),
+      reason: '落点离原阅读位置太远：$beforeFinish → $settled',
+    );
+
+    // 3) 落定后不再自己动。
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(chatOffset(tester), closeTo(settled, 0.5));
+  });
+
   testWidgets('长列表生成完成后仍贴在底部', (tester) async {
     final ai = FakeStreamingAiService();
     final roundProvider = await pumpUnevenRounds(tester, ai: ai);

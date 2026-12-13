@@ -371,6 +371,14 @@ class _ChatScreenState extends State<ChatScreen>
   /// 目标正文行连续没有挂上树的帧数。
   int _narrativeJumpMissingFrames = 0;
 
+  /// 本次校准见过的最小「正文顶边偏差」（px）与连续无进步帧数。
+  ///
+  /// 见 [_stepNarrativeHandoff] 的「进展守卫」：偏差不再变小，说明这段正文已经
+  /// 回不到原处（内容缩水 / 落点被列表边界夹住 / 与定位层的跳转复核互相拉扯），
+  /// 继续补只会让视图在两端来回跳。
+  double _narrativeJumpBestDelta = double.infinity;
+  int _narrativeJumpNoProgressFrames = 0;
+
   /// 本轮是否已经请求过「先跳到目标轮，让正文行进入构建范围」的兜底。
   bool _narrativeJumpFallbackRequested = false;
 
@@ -788,9 +796,9 @@ class _ChatScreenState extends State<ChatScreen>
     }
     if (notification is ScrollEndNotification) {
       // 一次滚动结束（松手 / 惯性停止）：若交接校准还没稳定，立刻补做。
-      // 同时清掉「目标行缺失」的计数，允许滚动后再次走目标轮兜底。
+      // 「目标行缺失」的计数清零即可，**不重新武装跳到目标轮的兜底**——读者
+      // 已经滚走时再跳一次目标轮，就是「生成结束后被甩到本轮头部」的另一半。
       _narrativeJumpMissingFrames = 0;
-      _narrativeJumpFallbackRequested = false;
       _scheduleNarrativeHandoffStep();
     }
     if (notification is UserScrollNotification) {
@@ -920,8 +928,12 @@ class _ChatScreenState extends State<ChatScreen>
     // 用真实位置判「读者在不在浏览正文」，不要只看 `_userScrolledAway`：
     // 滚动通知错序 / 惯性结束都可能把这个标志清掉，但视口仍明显离底。
     if (bookUuid.isEmpty || _isNearBottom()) return;
-    final beforeTop = _globalTopOf(_narrativeAnchorKey);
-    if (beforeTop == null) return;
+    final bounds = _globalBoundsOf(_narrativeAnchorKey);
+    // 正文不在视口里（读者正在看别处，例如上方展开的思考框）：不做交接。
+    // 否则收尾那一帧会为了「把正文放回原处」把视图拽走——而思考框本身在
+    // 落库后就不存在了，抢回来的只是屏幕外的一段正文。
+    if (bounds == null || !_inChatViewport(bounds)) return;
+    final beforeTop = bounds.top;
     _pendingNarrativeAnchor = _NarrativeHandoffAnchor(
       roundIndex: roundIndex,
       bookUuid: bookUuid,
@@ -942,6 +954,8 @@ class _ChatScreenState extends State<ChatScreen>
     _narrativeJumpStalledFrames = 0;
     _narrativeJumpStableFrames = 0;
     _narrativeJumpMissingFrames = 0;
+    _narrativeJumpBestDelta = double.infinity;
+    _narrativeJumpNoProgressFrames = 0;
     _narrativeJumpFallbackRequested = false;
     if (clearTarget) _narrativeAnchorTargetUuid = null;
   }
@@ -977,7 +991,12 @@ class _ChatScreenState extends State<ChatScreen>
     }
     // 过渡期读一次**当前**流式正文位置：用户可能在生成收尾的异步落库期间
     // 又滚了一段，沿用下降沿时的旧坐标会把他送回上一个阅读点。
-    final liveTop = _globalTopOf(_narrativeAnchorKey);
+    final liveBounds = _globalBoundsOf(_narrativeAnchorKey);
+    if (liveBounds != null && !_inChatViewport(liveBounds)) {
+      // 落库期间读者已经离开这段正文（多半是去读了上方的思考框）：交接作废。
+      return;
+    }
+    final liveTop = liveBounds?.top;
     final jumpAnchor = liveTop == null
         ? anchor
         : _NarrativeHandoffAnchor(
@@ -993,6 +1012,8 @@ class _ChatScreenState extends State<ChatScreen>
     _narrativeJumpStalledFrames = 0;
     _narrativeJumpStableFrames = 0;
     _narrativeJumpMissingFrames = 0;
+    _narrativeJumpBestDelta = double.infinity;
+    _narrativeJumpNoProgressFrames = 0;
     _narrativeJumpFallbackRequested = false;
     _scheduleNarrativeHandoffStep();
   }
@@ -1053,6 +1074,19 @@ class _ChatScreenState extends State<ChatScreen>
       return;
     }
     _narrativeJumpStableFrames = 0;
+    // 进展守卫：偏差不再变小 = 这段正文已经回不到原处（内容缩水、落点被列表
+    // 边界夹住，或与定位层的跳转复核互相拉扯）。再补下去只会让视图在两端
+    // 反复横跳（「生成结束后上下跳、偶尔跳到第一轮」），确认两帧就止损。
+    if (delta.abs() >= _narrativeJumpBestDelta - _kAnchorShiftEpsilon) {
+      _narrativeJumpNoProgressFrames++;
+      if (_narrativeJumpNoProgressFrames >= 2) {
+        _narrativeJumpAnchor = null;
+        return;
+      }
+    } else {
+      _narrativeJumpBestDelta = delta.abs();
+      _narrativeJumpNoProgressFrames = 0;
+    }
     final target = (position.pixels - delta).clamp(
       position.minScrollExtent,
       position.maxScrollExtent,
@@ -2087,6 +2121,27 @@ class _ChatScreenState extends State<ChatScreen>
     final box = key.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.attached) return null;
     return box.localToGlobal(Offset.zero).dy;
+  }
+
+  /// 某个已挂载部件在屏幕上的上下边（未挂载 / 未布局时为 null）。
+  ({double top, double bottom})? _globalBoundsOf(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || !box.hasSize) return null;
+    final top = box.localToGlobal(Offset.zero).dy;
+    return (top: top, bottom: top + box.size.height);
+  }
+
+  /// 这段内容是否与消息列视口相交（= 读者此刻看着的正是它）。
+  ///
+  /// 交接锚点只该服务「读者看着正文、落库换行把正文推走」这一种情况。内容完全
+  /// 在视口之外时不值得交接：此时把正文拽回原处等于一次没有理由的跳转
+  /// （典型场景：读者展开思考框、正读上方的思考内容，正文早被顶到屏幕下方）。
+  bool _inChatViewport(({double top, double bottom})? bounds) {
+    if (bounds == null) return false;
+    final listTop = _globalTopOf(_chatListKey);
+    final viewport = _viewportDimension;
+    if (listTop == null || viewport <= 0) return false;
+    return bounds.bottom > listTop && bounds.top < listTop + viewport;
   }
 
   /// 记下切换 / 删代前的滚动锚点：控件实位 + **书坐标**（几何偏移 / 窗口基准）。
